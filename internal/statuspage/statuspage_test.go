@@ -2,6 +2,7 @@ package statuspage
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -196,6 +197,11 @@ func (fakeRange) Query(_ context.Context, q string) ([]prom.Sample, error) {
 }
 func (fakeRange) QueryRange(_ context.Context, q string, start, end time.Time, step time.Duration) ([]prom.Series, error) {
 	if step == 24*time.Hour {
+		// Same limit as VictoriaMetrics' -search.maxPointsSubqueryPerTimeseries
+		// for the [1d:1m] subquery.
+		if pts := (end.Sub(start) + 24*time.Hour) / time.Minute; pts > 100000 {
+			return nil, fmt.Errorf("too many points: %d", pts)
+		}
 		return []prom.Series{{Labels: map[string]string{"service": "A"}, Points: []prom.Point{{T: end, V: 0.97}, {T: end.Add(-24 * time.Hour), V: 1}}}}, nil
 	}
 	return nil, nil
@@ -208,7 +214,7 @@ func TestLoadHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	row := h.Daily["A"]
-	if len(h.Days) != 90 || row[89] != 1 || row[88] != 0.97 || row[87] != 1 || row[0] != -1 {
+	if len(h.Days) != 90 || row[89] != 1 || row[88] != 0.97 || row[87] != 1 || row[59] != 0.97 || row[0] != -1 {
 		t.Fatalf("days %d last %v", len(h.Days), row[85:])
 	}
 }
