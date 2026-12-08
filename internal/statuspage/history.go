@@ -19,6 +19,11 @@ const (
 	historyDays  = 90
 	incidentDays = 14
 	incidentStep = 2 * time.Minute
+	// VictoriaMetrics refuses a subquery of more than 100,000 points per
+	// series (-search.maxPointsSubqueryPerTimeseries). The daily query looks
+	// back 1d at 1m resolution from every day it covers, so one query may
+	// span at most 60 days: 60 × 1440 = 86,400 points.
+	historyChunkDays = 60
 )
 
 // History is what VictoriaMetrics remembers of Plumb's own checks
@@ -73,16 +78,23 @@ func LoadHistory(ctx context.Context, q RangeQuerier, now time.Time, loc *time.L
 	}
 
 	// Full days: evaluated at each day's end, looking back one day.
-	firstEnd := h.Days[0].AddDate(0, 0, 1)
+	// Split into chunks of at most historyChunkDays days.
 	lastEnd := today
-	series, err := q.QueryRange(ctx, fmt.Sprintf(availExpr, "1d"), firstEnd, lastEnd, 24*time.Hour)
-	if err != nil {
-		return h, err
-	}
-	for _, s := range series {
-		for _, p := range s.Points {
-			put(s.Labels["service"], p.T.Add(-time.Second), p.V)
+	for start := h.Days[0].AddDate(0, 0, 1); !start.After(lastEnd); {
+		end := start.AddDate(0, 0, historyChunkDays-1)
+		if end.After(lastEnd) {
+			end = lastEnd
 		}
+		series, err := q.QueryRange(ctx, fmt.Sprintf(availExpr, "1d"), start, end, 24*time.Hour)
+		if err != nil {
+			return h, err
+		}
+		for _, s := range series {
+			for _, p := range s.Points {
+				put(s.Labels["service"], p.T.Add(-time.Second), p.V)
+			}
+		}
+		start = end.AddDate(0, 0, 1)
 	}
 	// Today so far.
 	secs := int(now.Sub(today).Seconds())
@@ -98,7 +110,7 @@ func LoadHistory(ctx context.Context, q RangeQuerier, now time.Time, loc *time.L
 	}
 
 	// Outages: the worst state per service every 2 minutes.
-	series, err = q.QueryRange(ctx, `min by (service) (plumb_status_state)`, now.AddDate(0, 0, -incidentDays), now, incidentStep)
+	series, err := q.QueryRange(ctx, `min by (service) (plumb_status_state)`, now.AddDate(0, 0, -incidentDays), now, incidentStep)
 	if err != nil {
 		return h, err
 	}
