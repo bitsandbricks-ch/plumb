@@ -28,6 +28,9 @@ type Config struct {
 	AlertmanagerURL string
 	MetricsURL      string
 	GrafanaURL      string
+	// AlertsURL is linked from every alert message (an "Alerts" button),
+	// usually the Alertmanager or vmalert UI. Optional.
+	AlertsURL string
 
 	// Internal listener: Alertmanager webhook and health checks. Never exposed publicly.
 	ListenAddr   string
@@ -59,6 +62,7 @@ func FromEnv() (Config, error) {
 		AlertmanagerURL: env("PLUMB_ALERTMANAGER_URL", "http://alertmanager.operations.svc.cluster.local:9093"),
 		MetricsURL:      env("PLUMB_METRICS_URL", "http://victoriametrics.platform.svc.cluster.local:8428"),
 		GrafanaURL:      os.Getenv("PLUMB_GRAFANA_URL"),
+		AlertsURL:       os.Getenv("PLUMB_ALERTS_URL"),
 		ListenAddr:      env("PLUMB_LISTEN_ADDR", ":8080"),
 		StatusAddr:      env("PLUMB_STATUS_ADDR", ":8081"),
 		StatusTitle:     env("PLUMB_STATUS_TITLE", "BitsAndBricks status"),
@@ -100,6 +104,9 @@ func FromEnv() (Config, error) {
 	}
 	if u := c.StatusHomeURL; u != "" && !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
 		return c, fmt.Errorf("PLUMB_STATUS_HOME_URL: want an http(s) URL, got %q", u)
+	}
+	if u := c.AlertsURL; u != "" && !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
+		return c, fmt.Errorf("PLUMB_ALERTS_URL: want an http(s) URL, got %q", u)
 	}
 	if c.StatusServices, err = ParseServices(os.Getenv("PLUMB_STATUS_SERVICES")); err != nil {
 		return c, err
@@ -159,4 +166,13 @@ func secret(k string) (string, error) {
 		return strings.TrimSpace(string(b)), nil
 	}
 	return "", nil
+}
+
+// StatusURL is the public status page, linked from alert messages. Empty
+// when no PLUMB_STATUS_HOST is set.
+func (c Config) StatusURL() string {
+	if c.StatusHost == "" {
+		return ""
+	}
+	return "https://" + c.StatusHost + "/"
 }

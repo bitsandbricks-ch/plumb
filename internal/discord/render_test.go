@@ -5,6 +5,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bwmarrin/discordgo"
+
 	"github.com/bitsandbricks-ch/plumb/internal/alertmanager"
 )
 
@@ -80,5 +82,28 @@ func TestAlertEmbedResolved(t *testing.T) {
 func TestTruncate(t *testing.T) {
 	if got := truncate("äbcdef", 4); got != "äbc…" {
 		t.Fatalf("%q", got)
+	}
+}
+
+func TestWithLinks(t *testing.T) {
+	if got := WithLinks(AckButtons(), "", ""); len(got) != 1 {
+		t.Fatalf("no URLs: want the Ack row only, got %d rows", len(got))
+	}
+	got := WithLinks(AckButtons(), "https://alerts.example.com", "https://status.example.com/")
+	if len(got) != 2 {
+		t.Fatalf("want Ack row + link row, got %d rows", len(got))
+	}
+	row := got[1].(discordgo.ActionsRow)
+	if len(row.Components) != 2 {
+		t.Fatalf("want 2 link buttons, got %d", len(row.Components))
+	}
+	for i, want := range []string{"https://alerts.example.com", "https://status.example.com/"} {
+		b := row.Components[i].(discordgo.Button)
+		if b.Style != discordgo.LinkButton || b.URL != want || b.CustomID != "" {
+			t.Fatalf("button %d: %+v", i, b)
+		}
+	}
+	if got := WithLinks([]discordgo.MessageComponent{}, "", "https://status.example.com/"); len(got) != 1 {
+		t.Fatalf("resolved message: want only the link row, got %d rows", len(got))
 	}
 }

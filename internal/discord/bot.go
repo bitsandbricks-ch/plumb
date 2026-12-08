@@ -41,6 +41,9 @@ type Options struct {
 	PlatformRoleID string
 	PingOnCritical bool
 	GrafanaURL     string
+	// Link buttons under every alert message; each is left out when empty.
+	AlertsURL string
+	StatusURL string
 	// Channel for /notice posts; empty = the alert channel.
 	NoticeChannelID string
 	Location        *time.Location
@@ -119,6 +122,7 @@ func (b *Bot) HandleAlerts(ctx context.Context, w alertmanager.Webhook) error {
 	if w.Status == "resolved" {
 		components = []discordgo.MessageComponent{}
 	}
+	components = WithLinks(components, b.opt.AlertsURL, b.opt.StatusURL)
 
 	b.mu.Lock()
 	msgID, known := b.msgs[w.GroupKey]
@@ -268,7 +272,7 @@ func (b *Bot) ack(i *discordgo.Interaction, uid, uname string) {
 		Type: discordgo.InteractionResponseUpdateMessage,
 		Data: &discordgo.InteractionResponseData{
 			Embeds:     []*discordgo.MessageEmbed{&embed},
-			Components: AckedButtons(uname),
+			Components: WithLinks(AckedButtons(uname), b.opt.AlertsURL, b.opt.StatusURL),
 		},
 	}); err != nil {
 		b.log.Error("updating acked message failed", "err", err)
