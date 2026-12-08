@@ -48,6 +48,7 @@ and it serves nothing but `/` and `/api/status.json`.
 | `PLUMB_ALERTMANAGER_URL` | `http://alertmanager.operations.svc.cluster.local:9093` | |
 | `PLUMB_METRICS_URL` | `http://victoriametrics.platform.svc.cluster.local:8428` | |
 | `PLUMB_GRAFANA_URL` | empty | Link on `/status` |
+| `PLUMB_ALERTS_URL` | empty | "Alerts" link button on every alert message (Alertmanager or vmalert UI) |
 | `PLUMB_LISTEN_ADDR` | `:8080` | Internal listener |
 | `PLUMB_WEBHOOK_TOKEN` or `PLUMB_WEBHOOK_TOKEN_FILE` | random | Bearer token Alertmanager must send. Unset means a random one, so the webhook refuses everything until you set it |
 | `PLUMB_STATUS_ADDR` | `:8081` | Public status page listener |
@@ -55,7 +56,7 @@ and it serves nothing but `/` and `/api/status.json`.
 | `PLUMB_STATUS_SERVICES` | empty (page off) | `Name=https://url,Other=https://url2` |
 | `PLUMB_STATUS_INTERVAL` | `60s` | Probe interval |
 | `PLUMB_STATUS_SLOW` | `2s` | Slower than this shows as "Degraded" |
-| `PLUMB_STATUS_HOST` | empty | Host shown in the page's title bar |
+| `PLUMB_STATUS_HOST` | empty | Host shown in the page's title bar, and the "Status page" link button (`https://<host>/`) on every alert message |
 | `PLUMB_STATUS_HOME_URL` | empty | Optional link in the page footer |
 | `PLUMB_STATUS_DISCOVERY` | `false` | Also show IngressRoutes labelled `status.plumb/show: "true"` |
 | `PLUMB_NOTICES_FILE` | empty | Git-managed notices (YAML, see below) |

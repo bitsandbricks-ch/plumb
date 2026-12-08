@@ -55,6 +55,7 @@ func run(log *slog.Logger) error {
 	bot := discord.New(session, discord.Options{
 		GuildID: cfg.GuildID, AlertChannelID: cfg.AlertChannelID, PlatformRoleID: cfg.PlatformRoleID,
 		PingOnCritical: cfg.PingOnCritical, GrafanaURL: cfg.GrafanaURL,
+		AlertsURL: cfg.AlertsURL, StatusURL: cfg.StatusURL(),
 		NoticeChannelID: cfg.NoticeChannel, Location: loc,
 	}, am, metrics, log)
 	bot.Attach(session)

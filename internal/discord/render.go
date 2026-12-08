@@ -162,6 +162,24 @@ func AckedButtons(who string) []discordgo.MessageComponent {
 	}}}
 }
 
+// WithLinks appends a row of link buttons ("Alerts", "Status page") to an
+// alert message's components. Empty URLs are left out, and with neither set
+// the components are returned unchanged. Link buttons open the URL in the
+// browser; they send no interaction, so they need no permission check.
+func WithLinks(rows []discordgo.MessageComponent, alertsURL, statusURL string) []discordgo.MessageComponent {
+	var links []discordgo.MessageComponent
+	if alertsURL != "" {
+		links = append(links, discordgo.Button{Label: "Alerts", Style: discordgo.LinkButton, URL: alertsURL})
+	}
+	if statusURL != "" {
+		links = append(links, discordgo.Button{Label: "Status page", Style: discordgo.LinkButton, URL: statusURL})
+	}
+	if len(links) == 0 {
+		return rows
+	}
+	return append(rows, discordgo.ActionsRow{Components: links})
+}
+
 // GroupFooter encodes the group labels so an Ack click can rebuild the
 // silence matchers from the message alone (no state, survives restarts).
 func GroupFooter(labels map[string]string) string {
