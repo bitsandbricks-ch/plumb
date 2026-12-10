@@ -93,3 +93,45 @@ func TestNoticeValidation(t *testing.T) {
 		t.Fatal("notice without the role must be refused")
 	}
 }
+
+func TestNoticeFromAdmin(t *testing.T) {
+	b, api, _ := newBot()
+	b.selfID = "bot"
+	if _, err := b.BuildNotice(NoticeInput{Kind: "outage", Title: "x"}); err == nil {
+		t.Error("unknown kind must be refused (the panel has no Discord choices list)")
+	}
+	if _, err := b.BuildNotice(NoticeInput{Kind: "info", Title: strings.Repeat("x", 101)}); err == nil {
+		t.Error("titles over 100 characters must be refused")
+	}
+	n, err := b.BuildNotice(NoticeInput{Kind: "incident", Title: "Hubra slow", Services: "Hubra"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.PostNotice(context.Background(), n, "mike (admin)"); err != nil || len(api.sent) != 1 {
+		t.Fatalf("post: %v", err)
+	}
+	e := api.sent[0].Embeds[0]
+	if e.Author.Name != "Posted by mike (admin)" {
+		t.Errorf("author %q", e.Author.Name)
+	}
+
+	api.history = []*discordgo.Message{
+		{ID: "m1", Author: &discordgo.User{ID: "bot"}, Embeds: []*discordgo.MessageEmbed{e}},
+		{ID: "m2", Author: &discordgo.User{ID: "someone"}, Embeds: []*discordgo.MessageEmbed{e}},
+	}
+	msgs, err := b.NoticeMessages(context.Background())
+	if err != nil || len(msgs) != 1 || !msgs[0].Open {
+		t.Fatalf("messages %+v %v", msgs, err)
+	}
+	if _, err := b.ResolveNotice(context.Background(), "m2", "mike"); err == nil {
+		t.Error("someone else's message can't be resolved")
+	}
+	got, err := b.ResolveNotice(context.Background(), "m1", "mike (admin)")
+	if err != nil || !got.End.Equal(b.now()) || len(api.edits) != 1 || len(*api.edits[0].Components) != 0 {
+		t.Fatalf("resolve: %+v %v", got, err)
+	}
+	api.history[0].Embeds = *api.edits[0].Embeds
+	if _, err := b.ResolveNotice(context.Background(), "m1", "mike"); err == nil {
+		t.Error("an ended notice can't be resolved again")
+	}
+}

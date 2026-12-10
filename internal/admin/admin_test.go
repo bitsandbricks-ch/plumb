@@ -104,13 +104,18 @@ type fixture struct {
 	h      http.Handler
 	ring   *audit.Ring
 	auth   *Auth
-	// silences the panel created (Ack)
-	created []alertmanager.Silence
+	// what the panel wrote
+	created  []alertmanager.Silence
+	posted   []NoticeForm
+	resolved []string
+	postBy   string
 }
 
 func newFixture(t *testing.T) *fixture { return newFixtureWith(t, false) }
 
-func newFixtureWith(t *testing.T, ack bool) *fixture {
+func newFixtureWith(t *testing.T, ack bool) *fixture { return newFixtureOpts(t, Options{Ack: ack}) }
+
+func newFixtureOpts(t *testing.T, opt Options) *fixture {
 	f := &fixture{t: t}
 	iss := newFakeIssuer(t)
 	ring := audit.NewRing(50)
@@ -135,8 +140,8 @@ func newFixtureWith(t *testing.T, ack bool) *fixture {
 			other := alertmanager.SilenceInfo{ID: "s2", CreatedBy: "someone else", EndsAt: now.Add(time.Hour)}
 			return []alertmanager.SilenceInfo{s, other}, nil
 		},
-		DiscordNotices: func(context.Context) ([]statuspage.Notice, error) {
-			return []statuspage.Notice{{Title: "Hubra pages load slowly", Kind: "incident", Start: now.Add(-time.Hour)}}, nil
+		DiscordNotices: func(context.Context) ([]DiscordNotice, error) {
+			return []DiscordNotice{{ID: "msg-1", Notice: statuspage.Notice{Title: "Hubra pages load slowly", Kind: "incident", Start: now.Add(-time.Hour)}}}, nil
 		},
 		FileNotices: func() ([]statuspage.Notice, error) {
 			return []statuspage.Notice{{Title: "Postgres minor upgrade", Kind: "maintenance", Start: now.Add(-48 * time.Hour), End: now.Add(-47 * time.Hour)}}, nil
@@ -152,8 +157,23 @@ func newFixtureWith(t *testing.T, ack bool) *fixture {
 			f.created = append(f.created, sil)
 			return "new-silence", nil
 		},
+		PostNotice: func(_ context.Context, form NoticeForm, by string) (statuspage.Notice, error) {
+			if form.Title == "" {
+				return statuspage.Notice{}, errors.New("the notice needs a title")
+			}
+			f.posted, f.postBy = append(f.posted, form), by
+			return statuspage.Notice{Title: form.Title, Kind: form.Kind}, nil
+		},
+		ResolveNotice: func(_ context.Context, id, by string) (statuspage.Notice, error) {
+			if id != "msg-1" {
+				return statuspage.Notice{}, errors.New("no such notice among Plumb's recent messages")
+			}
+			f.resolved = append(f.resolved, id)
+			return statuspage.Notice{Title: "Hubra pages load slowly"}, nil
+		},
 	}
-	s := New(auth, src, Options{URL: "https://plumb.example.com", StatusURL: "https://status.example.com/", Log: log, Ack: ack})
+	opt.URL, opt.StatusURL, opt.Log = "https://plumb.example.com", "https://status.example.com/", log
+	s := New(auth, src, opt)
 	f.issuer, f.h, f.ring, f.auth = iss, s.Handler(), ring, auth
 	return f
 }

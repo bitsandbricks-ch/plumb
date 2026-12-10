@@ -13,9 +13,7 @@ button, a listener, a route, a new API Plumb calls).
 | Public status page | Shows notices | `/notice`, Resolve, the git-managed `notices.yaml` | Only Plumb's own messages are read back, and only after it knows its own ID |
 
 | Alertmanager (admin panel) | Creates a silence (1h, 4h or 24h) for exactly one firing alert: an equality matcher on each of its labels | Operator clicks Ack in the admin panel, only when `PLUMB_ADMIN_ACK=true` | Session with the operator role, CSRF token and same-origin `Origin`; the form names the alert only by fingerprint and Plumb reads its labels from Alertmanager, so a forged form can't widen the silence; refused if the alert is gone, silenced or inhibited, or has no labels; audited with `"via": "admin"` |
-
-Notices from the admin panel ([decision 0001](decisions/0001-admin-panel.md)) will come behind
-their own setting, off by default, and get a row here.
+| Discord (admin panel) | Posts a notice as Plumb's own message in the notice channel; resolves one of Plumb's own notices (edits that message) | Operator in the admin panel, only when `PLUMB_ADMIN_NOTICES=true` | Session with the operator role, CSRF token and same-origin `Origin`; the same checks as `/notice` (kind, title 100 and details 1000 characters, duration at most 14 days); Resolve finds the message only among Plumb's own recent notices; no mentions; audited with `"via": "admin"` |
 
 Nothing else is written: no Kubernetes object, no database, no file.
 
@@ -30,7 +28,8 @@ Nothing else is written: no Kubernetes object, no database, no file.
 | Admin sign-in `GET /login`, `GET /auth/callback` on `:8082` (only when `PLUMB_OIDC_*` is set) | Mesh only, through the internal ingress | OIDC code flow with PKCE (S256); `state` checked against a short-lived `__Host-` cookie (login CSRF), single use, 10 minutes; ID token signature, issuer, audience, expiry and `nonce` checked; MFA enforced in authentik | 30 sign-in requests a minute in total; at most 500 sign-ins in progress and 500 sessions; 15 s exchange timeout |
 | Admin pages `GET /`, `/alerts`, `/silences`, `/notices`, `/services`, `/audit` on `:8082` | Mesh only | Session cookie (`__Host-`, Secure, HttpOnly, SameSite=Strict, 8 h, in memory); the role (viewer or operator, from authentik groups) is checked on every request | No input; CSP `default-src 'none'`, no scripts at all; `no-store`; read and write timeouts |
 | Admin `POST /logout` on `:8082` | Mesh only | Session, plus a per-session CSRF token and a same-origin `Origin` or `Referer` | Form body only |
-| Admin `POST /alerts/ack` on `:8082` (only when `PLUMB_ADMIN_ACK=true`) | Mesh only | Session with the operator role, CSRF token, same-origin `Origin` or `Referer`; a viewer's try is refused and audited | Form body at most 4 KiB; duration one of 1h, 4h, 24h; alert named by fingerprint only |
+| Admin `POST /notices`, `POST /notices/resolve` on `:8082` (only when `PLUMB_ADMIN_NOTICES=true`) | Mesh only | Session with the operator role, CSRF token, same-origin `Origin` or `Referer` | Form body at most 16 KiB; the `/notice` checks; a notice named by Discord message ID only |
+| Admin `POST /alerts/ack` on `:8082` (only when `PLUMB_ADMIN_ACK=true`) | Mesh only | Session with the operator role, CSRF token, same-origin `Origin` or `Referer`; a viewer's try is refused and audited | Form body at most 16 KiB; duration one of 1h, 4h, 24h; alert named by fingerprint only |
 | Admin `GET /assets/*` on `:8082` | Mesh only | None (a stylesheet and the icon) | No input |
 
 ## What Plumb reads, with which rights

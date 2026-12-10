@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/bwmarrin/discordgo"
 
@@ -128,63 +131,101 @@ func (b *Bot) noticeChannel() string {
 	return b.opt.AlertChannelID
 }
 
+// NoticeInput is a notice as a person typed it, in Discord's /notice or the
+// admin panel. Both go through the same checks.
+type NoticeInput struct {
+	Kind, Title, Details, Services, Start, Duration string
+}
+
+var noticeKinds = []string{"incident", "maintenance", "info"}
+
+// BuildNotice checks the input and turns it into a notice.
+func (b *Bot) BuildNotice(in NoticeInput) (statuspage.Notice, error) {
+	now := b.now()
+	start, err := parseStart(in.Start, now, b.loc())
+	if err != nil {
+		return statuspage.Notice{}, err
+	}
+	n := statuspage.Notice{Title: strings.TrimSpace(in.Title), Kind: in.Kind, Body: strings.TrimSpace(in.Details), Start: start}
+	switch {
+	case !slices.Contains(noticeKinds, n.Kind):
+		return n, fmt.Errorf("kind must be incident, maintenance or info")
+	case n.Title == "":
+		return n, fmt.Errorf("the notice needs a title")
+	case utf8.RuneCountInString(n.Title) > 100:
+		return n, fmt.Errorf("the title is longer than 100 characters")
+	case utf8.RuneCountInString(n.Body) > 1000:
+		return n, fmt.Errorf("the details are longer than 1000 characters")
+	case len(in.Services) > 500:
+		return n, fmt.Errorf("the services list is longer than 500 characters")
+	}
+	if d := strings.TrimSpace(in.Duration); d != "" {
+		dur, err := time.ParseDuration(d)
+		if err != nil || dur <= 0 || dur > 14*24*time.Hour {
+			return n, fmt.Errorf("duration %q: use something like 30m, 2h or 1h30m (max 14 days)", d)
+		}
+		n.End = start.Add(dur)
+	} else if n.Kind == "maintenance" {
+		return n, fmt.Errorf("maintenance needs a duration, so the page knows when it ends")
+	}
+	for _, s := range strings.Split(in.Services, ",") {
+		if s = strings.TrimSpace(s); s != "" {
+			n.Services = append(n.Services, s)
+		}
+	}
+	return n, nil
+}
+
+// PostNotice posts a checked notice as Plumb's own message in the notice
+// channel. by names who posted it. The caller writes the audit line.
+func (b *Bot) PostNotice(ctx context.Context, n statuspage.Notice, by string) error {
+	embed := NoticeEmbed(n)
+	embed.Author = &discordgo.MessageEmbedAuthor{Name: "Posted by " + by}
+	if _, err := b.api.ChannelMessageSendComplex(b.noticeChannel(), &discordgo.MessageSend{
+		Embeds: []*discordgo.MessageEmbed{embed}, Components: resolveButton(),
+		AllowedMentions: &discordgo.MessageAllowedMentions{},
+	}, discordgo.WithContext(ctx)); err != nil {
+		return err
+	}
+	b.noticesChanged()
+	return nil
+}
+
 // postNotice handles /notice.
 func (b *Bot) postNotice(i *discordgo.Interaction, uid, uname string) {
 	opts := map[string]string{}
 	for _, o := range i.ApplicationCommandData().Options {
 		opts[o.Name] = o.StringValue()
 	}
-	now := b.now()
-	start, err := parseStart(opts["start"], now, b.loc())
+	n, err := b.BuildNotice(NoticeInput{Kind: opts["kind"], Title: opts["title"], Details: opts["details"],
+		Services: opts["services"], Start: opts["start"], Duration: opts["duration"]})
 	if err != nil {
-		b.ephemeral(i, err.Error())
+		b.ephemeral(i, capitalize(err.Error())+".")
 		return
 	}
-	n := statuspage.Notice{Title: strings.TrimSpace(opts["title"]), Kind: opts["kind"], Body: strings.TrimSpace(opts["details"]), Start: start}
-	if d := strings.TrimSpace(opts["duration"]); d != "" {
-		dur, err := time.ParseDuration(d)
-		if err != nil || dur <= 0 || dur > 14*24*time.Hour {
-			b.ephemeral(i, fmt.Sprintf("duration %q: use something like 30m, 2h or 1h30m (max 14 days)", d))
-			return
-		}
-		n.End = start.Add(dur)
-	} else if n.Kind == "maintenance" {
-		b.ephemeral(i, "Maintenance needs a duration, so the page knows when it ends.")
-		return
-	}
-	for _, s := range strings.Split(opts["services"], ",") {
-		if s = strings.TrimSpace(s); s != "" {
-			n.Services = append(n.Services, s)
-		}
-	}
-	if n.Title == "" {
-		b.ephemeral(i, "The notice needs a title.")
-		return
-	}
-	embed := NoticeEmbed(n)
-	embed.Author = &discordgo.MessageEmbedAuthor{Name: "Posted by " + uname}
-	if _, err := b.api.ChannelMessageSendComplex(b.noticeChannel(), &discordgo.MessageSend{
-		Embeds: []*discordgo.MessageEmbed{embed}, Components: resolveButton(),
-		AllowedMentions: &discordgo.MessageAllowedMentions{},
-	}); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := b.PostNotice(ctx, n, uname); err != nil {
 		b.ephemeral(i, "Posting the notice failed: "+truncate(err.Error(), 300))
 		return
 	}
 	b.log.Info("notice", "audit", true, "user", uname, "user_id", uid, "kind", n.Kind, "title", n.Title, "start", n.Start, "end", n.End)
 	b.ephemeral(i, "Posted. It shows on the status page within a few seconds. Use its Resolve button when it's over.")
-	b.noticesChanged()
 }
 
-// resolveNotice handles the Resolve button: the notice ends now.
-func (b *Bot) resolveNotice(i *discordgo.Interaction, uid, uname string) {
-	if i.Message == nil || len(i.Message.Embeds) == 0 {
-		b.ephemeral(i, "That isn't a notice.")
-		return
+func capitalize(s string) string {
+	if s == "" {
+		return s
 	}
-	n, ok := NoticeFromEmbed(i.Message.Embeds[0])
+	r, size := utf8.DecodeRuneInString(s)
+	return string(unicode.ToUpper(r)) + s[size:]
+}
+
+// resolvedEmbed is the notice ended now, signed by who resolved it.
+func (b *Bot) resolvedEmbed(orig *discordgo.MessageEmbed, by string) (*discordgo.MessageEmbed, statuspage.Notice, bool) {
+	n, ok := NoticeFromEmbed(orig)
 	if !ok {
-		b.ephemeral(i, "That isn't a notice.")
-		return
+		return nil, n, false
 	}
 	now := b.now()
 	if n.End.IsZero() || n.End.After(now) {
@@ -194,8 +235,22 @@ func (b *Bot) resolveNotice(i *discordgo.Interaction, uid, uname string) {
 		n.Start = n.End // a future maintenance that was called off
 	}
 	embed := NoticeEmbed(n)
-	embed.Author = i.Message.Embeds[0].Author
-	embed.Fields = append(embed.Fields, &discordgo.MessageEmbedField{Name: "Resolved by", Value: uname, Inline: true})
+	embed.Author = orig.Author
+	embed.Fields = append(embed.Fields, &discordgo.MessageEmbedField{Name: "Resolved by", Value: by, Inline: true})
+	return embed, n, true
+}
+
+// resolveNotice handles the Resolve button: the notice ends now.
+func (b *Bot) resolveNotice(i *discordgo.Interaction, uid, uname string) {
+	if i.Message == nil || len(i.Message.Embeds) == 0 {
+		b.ephemeral(i, "That isn't a notice.")
+		return
+	}
+	embed, n, ok := b.resolvedEmbed(i.Message.Embeds[0], uname)
+	if !ok {
+		b.ephemeral(i, "That isn't a notice.")
+		return
+	}
 	if err := b.api.InteractionRespond(i, &discordgo.InteractionResponse{
 		Type: discordgo.InteractionResponseUpdateMessage,
 		Data: &discordgo.InteractionResponseData{Embeds: []*discordgo.MessageEmbed{embed}, Components: []discordgo.MessageComponent{}},
@@ -207,8 +262,43 @@ func (b *Bot) resolveNotice(i *discordgo.Interaction, uid, uname string) {
 	b.noticesChanged()
 }
 
-// Notices reads the notices back from Plumb's own messages (last 100).
-func (b *Bot) Notices(ctx context.Context) ([]statuspage.Notice, error) {
+// ResolveNotice ends one of Plumb's own notices now, found by its Discord
+// message ID among the last 100 messages. The caller writes the audit line.
+func (b *Bot) ResolveNotice(ctx context.Context, messageID, by string) (statuspage.Notice, error) {
+	msgs, err := b.NoticeMessages(ctx)
+	if err != nil {
+		return statuspage.Notice{}, err
+	}
+	for _, m := range msgs {
+		if m.ID != messageID {
+			continue
+		}
+		if !m.Open {
+			return m.Notice, errors.New("that notice has already ended")
+		}
+		embed, n, _ := b.resolvedEmbed(m.embed, by)
+		embeds, none := []*discordgo.MessageEmbed{embed}, []discordgo.MessageComponent{}
+		if _, err := b.api.ChannelMessageEditComplex(&discordgo.MessageEdit{
+			ID: m.ID, Channel: b.noticeChannel(), Embeds: &embeds, Components: &none,
+		}, discordgo.WithContext(ctx)); err != nil {
+			return n, err
+		}
+		b.noticesChanged()
+		return n, nil
+	}
+	return statuspage.Notice{}, errors.New("no such notice among Plumb's recent messages")
+}
+
+// NoticeMessage is one of Plumb's notice messages in Discord.
+type NoticeMessage struct {
+	ID     string
+	Notice statuspage.Notice
+	Open   bool // not ended yet, so it can be resolved
+	embed  *discordgo.MessageEmbed
+}
+
+// NoticeMessages reads Plumb's own notice messages (last 100).
+func (b *Bot) NoticeMessages(ctx context.Context) ([]NoticeMessage, error) {
 	b.mu.Lock()
 	self := b.selfID
 	b.mu.Unlock()
@@ -220,16 +310,27 @@ func (b *Bot) Notices(ctx context.Context) ([]statuspage.Notice, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []statuspage.Notice
+	now := b.now()
+	var out []NoticeMessage
 	for _, m := range msgs {
 		if m.Author == nil || m.Author.ID != self || len(m.Embeds) == 0 {
 			continue
 		}
 		if n, ok := NoticeFromEmbed(m.Embeds[0]); ok {
-			out = append(out, n)
+			out = append(out, NoticeMessage{ID: m.ID, Notice: n, Open: n.End.IsZero() || n.End.After(now), embed: m.Embeds[0]})
 		}
 	}
 	return out, nil
+}
+
+// Notices reads the notices back from Plumb's own messages (last 100).
+func (b *Bot) Notices(ctx context.Context) ([]statuspage.Notice, error) {
+	msgs, err := b.NoticeMessages(ctx)
+	var out []statuspage.Notice
+	for _, m := range msgs {
+		out = append(out, m.Notice)
+	}
+	return out, err
 }
 
 func (b *Bot) noticesChanged() {

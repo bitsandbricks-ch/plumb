@@ -1,13 +1,27 @@
 {{define "content"}}
 <h1>Notices</h1>
 <p class="lead">What the public status page shows: notices posted with /notice in Discord and those in the git-managed notices file.</p>
+{{if .CanNotice}}
+<section><div class="head"><h2>New notice</h2></div>
+<form method="post" action="/notices" class="notice-form">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label>Kind <select name="kind" required><option value="incident">Incident (something is broken)</option><option value="maintenance">Maintenance (planned work)</option><option value="info">Info</option></select></label>
+<label>Title, shown publicly <input name="title" required maxlength="100"></label>
+<label>Details, shown publicly <textarea name="details" maxlength="1000" rows="3"></textarea></label>
+<label>Affected services, comma separated, as named on the page <input name="services" maxlength="500"></label>
+<label>Start: empty for now, or like 2026-11-20 20:00 <input name="start" placeholder="now"></label>
+<label>Duration, like 30m or 2h; empty for incidents until resolved <input name="duration" placeholder="2h"></label>
+<p class="sub">Posted as Plumb's message in the notice channel, like /notice. It shows on the public status page within a few seconds.</p>
+<button type="submit" class="primary">Post notice</button>
+</form></section>
+{{end}}
 {{with .Data}}
 {{if .Error}}<p class="err">{{.Error}}</p>{{end}}
 <section><div class="head"><h2>Current and upcoming</h2></div>
 {{if not .Current}}<p class="empty">None.</p>{{end}}
-{{range .Current}}{{template "notice" .}}{{end}}</section>
+{{range .Current}}{{template "notice" (notice . $)}}{{end}}</section>
 <section><div class="head"><h2>Past</h2></div>
 {{if not .Past}}<p class="empty">None.</p>{{end}}
-{{range .Past}}{{template "notice" .}}{{end}}</section>
+{{range .Past}}{{template "notice" (notice . $)}}{{end}}</section>
 {{end}}
 {{end}}

@@ -1,0 +1,1 @@
+Operators can post and resolve status page notices in the admin panel when `PLUMB_ADMIN_NOTICES=true`, with the same checks as `/notice`. Notices stay Plumb's own Discord messages; each action is audited. Off by default.

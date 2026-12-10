@@ -90,9 +90,16 @@ func TestAdminSettings(t *testing.T) {
 	if c, err = FromEnv(); err != nil || !c.Admin.Ack {
 		t.Fatalf("PLUMB_ADMIN_ACK=true: %+v %v", c.Admin, err)
 	}
+	if c.Admin.Notices {
+		t.Fatal("notices in the panel must be off by default")
+	}
+	t.Setenv("PLUMB_ADMIN_NOTICES", "true")
+	if c, err = FromEnv(); err != nil || !c.Admin.Notices {
+		t.Fatalf("PLUMB_ADMIN_NOTICES=true: %+v %v", c.Admin, err)
+	}
 	t.Setenv("PLUMB_ADMIN_OPERATOR_GROUP", "")
 	if _, err := FromEnv(); err == nil {
-		t.Fatal("Ack without an operator group must fail")
+		t.Fatal("writes without an operator group must fail")
 	}
 }
 

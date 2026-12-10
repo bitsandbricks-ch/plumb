@@ -72,6 +72,7 @@ type Admin struct {
 	ViewerGroups   []string // IdP groups that may see the panel
 	OperatorGroups []string // IdP groups that may also use its buttons; empty = nobody
 	Ack            bool     // operators may Ack alerts in the panel (a write, off by default)
+	Notices        bool     // operators may post and resolve notices in the panel (a write, off by default)
 }
 
 // Enabled reports whether the admin panel should start.
@@ -202,9 +203,12 @@ func adminFromEnv() (Admin, error) {
 	if a.Ack, err = strconv.ParseBool(env("PLUMB_ADMIN_ACK", "false")); err != nil {
 		return a, fmt.Errorf("PLUMB_ADMIN_ACK: %w", err)
 	}
+	if a.Notices, err = strconv.ParseBool(env("PLUMB_ADMIN_NOTICES", "false")); err != nil {
+		return a, fmt.Errorf("PLUMB_ADMIN_NOTICES: %w", err)
+	}
 	if a.Issuer == "" && a.ClientID == "" && a.ClientSecret == "" && a.URL == "" {
-		if a.Ack {
-			return a, fmt.Errorf("PLUMB_ADMIN_ACK is on but the admin panel is off (no PLUMB_OIDC_ISSUER)")
+		if a.Ack || a.Notices {
+			return a, fmt.Errorf("PLUMB_ADMIN_ACK or PLUMB_ADMIN_NOTICES is on but the admin panel is off (no PLUMB_OIDC_ISSUER)")
 		}
 		return a, nil
 	}
@@ -230,8 +234,8 @@ func adminFromEnv() (Admin, error) {
 	if !strings.HasPrefix(a.Issuer, "https://") {
 		return a, fmt.Errorf("PLUMB_OIDC_ISSUER: want an https URL, got %q", a.Issuer)
 	}
-	if a.Ack && len(a.OperatorGroups) == 0 {
-		return a, fmt.Errorf("PLUMB_ADMIN_ACK needs PLUMB_ADMIN_OPERATOR_GROUP: only operators may Ack")
+	if (a.Ack || a.Notices) && len(a.OperatorGroups) == 0 {
+		return a, fmt.Errorf("PLUMB_ADMIN_ACK and PLUMB_ADMIN_NOTICES need PLUMB_ADMIN_OPERATOR_GROUP: only operators may use them")
 	}
 	for _, g := range a.OperatorGroups {
 		if slices.Contains(a.ViewerGroups, g) {
