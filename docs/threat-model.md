@@ -21,7 +21,7 @@ Nothing else is written: no Kubernetes object, no database, no file.
 | Discord gateway (slash commands, buttons) | Discord, outbound connection only | Discord signs and delivers interactions; Plumb checks guild ID and Platform role on every one (`Bot.allowed`) | Discord limits option sizes; `/notice` title 100 and details 1000 characters, duration at most 14 days |
 | `POST /webhook/alertmanager` on `:8080` | Cluster-internal only | Bearer token (`PLUMB_WEBHOOK_TOKEN`), compared in constant time | 1 MiB body, 15 s handling timeout |
 | `/healthz`, `/readyz`, `/metrics` on `:8080` | Cluster-internal only | None | No input |
-| Status page `/`, `/api/status.json`, `/assets/*` on `:8081` | Public | None (read-only) | No input; strict CSP (scripts only from `/assets`, no inline script); read and write timeouts |
+| Status page `/`, `/api/status.json`, `/feed.xml`, `/assets/*` on `:8081` | Public | None (read-only) | No input; strict CSP (scripts only from `/assets`, no inline script); read and write timeouts |
 
 ## What Plumb reads, with which rights
 

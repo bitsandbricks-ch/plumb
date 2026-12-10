@@ -49,6 +49,7 @@ type Config struct {
 	StatusSlow         time.Duration
 	StatusHost         string // shown in the page's title bar
 	StatusHomeURL      string // optional footer link
+	StatusDiscordURL   string // optional Discord invite on the status page
 	StatusClusterStats bool   // public node, pod, CPU and memory percentages
 	NoticesFile        string // git-managed notices (ConfigMap), optional
 	Discovery          bool   // list opted-in IngressRoutes
@@ -59,21 +60,22 @@ type Config struct {
 // FromEnv loads the config. Secrets may be given directly or as *_FILE paths.
 func FromEnv() (Config, error) {
 	c := Config{
-		GuildID:         os.Getenv("PLUMB_GUILD_ID"),
-		AlertChannelID:  os.Getenv("PLUMB_ALERT_CHANNEL_ID"),
-		PlatformRoleID:  os.Getenv("PLUMB_PLATFORM_ROLE_ID"),
-		AlertmanagerURL: env("PLUMB_ALERTMANAGER_URL", "http://alertmanager.operations.svc.cluster.local:9093"),
-		MetricsURL:      env("PLUMB_METRICS_URL", "http://victoriametrics.platform.svc.cluster.local:8428"),
-		GrafanaURL:      os.Getenv("PLUMB_GRAFANA_URL"),
-		AlertsURL:       os.Getenv("PLUMB_ALERTS_URL"),
-		ListenAddr:      env("PLUMB_LISTEN_ADDR", ":8080"),
-		StatusAddr:      env("PLUMB_STATUS_ADDR", ":8081"),
-		StatusTitle:     env("PLUMB_STATUS_TITLE", "BitsAndBricks status"),
-		StatusHost:      os.Getenv("PLUMB_STATUS_HOST"),
-		StatusHomeURL:   os.Getenv("PLUMB_STATUS_HOME_URL"),
-		NoticesFile:     os.Getenv("PLUMB_NOTICES_FILE"),
-		NoticeChannel:   os.Getenv("PLUMB_NOTICE_CHANNEL_ID"),
-		TimeZone:        env("PLUMB_TIMEZONE", "Europe/Zurich"),
+		GuildID:          os.Getenv("PLUMB_GUILD_ID"),
+		AlertChannelID:   os.Getenv("PLUMB_ALERT_CHANNEL_ID"),
+		PlatformRoleID:   os.Getenv("PLUMB_PLATFORM_ROLE_ID"),
+		AlertmanagerURL:  env("PLUMB_ALERTMANAGER_URL", "http://alertmanager.operations.svc.cluster.local:9093"),
+		MetricsURL:       env("PLUMB_METRICS_URL", "http://victoriametrics.platform.svc.cluster.local:8428"),
+		GrafanaURL:       os.Getenv("PLUMB_GRAFANA_URL"),
+		AlertsURL:        os.Getenv("PLUMB_ALERTS_URL"),
+		ListenAddr:       env("PLUMB_LISTEN_ADDR", ":8080"),
+		StatusAddr:       env("PLUMB_STATUS_ADDR", ":8081"),
+		StatusTitle:      env("PLUMB_STATUS_TITLE", "BitsAndBricks status"),
+		StatusHost:       os.Getenv("PLUMB_STATUS_HOST"),
+		StatusHomeURL:    os.Getenv("PLUMB_STATUS_HOME_URL"),
+		StatusDiscordURL: os.Getenv("PLUMB_STATUS_DISCORD_URL"),
+		NoticesFile:      os.Getenv("PLUMB_NOTICES_FILE"),
+		NoticeChannel:    os.Getenv("PLUMB_NOTICE_CHANNEL_ID"),
+		TimeZone:         env("PLUMB_TIMEZONE", "Europe/Zurich"),
 	}
 	var err error
 	if c.DiscordToken, err = secret("PLUMB_DISCORD_TOKEN"); err != nil {
@@ -110,6 +112,9 @@ func FromEnv() (Config, error) {
 	}
 	if u := c.StatusHomeURL; u != "" && !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
 		return c, fmt.Errorf("PLUMB_STATUS_HOME_URL: want an http(s) URL, got %q", u)
+	}
+	if u := c.StatusDiscordURL; u != "" && !strings.HasPrefix(u, "https://") {
+		return c, fmt.Errorf("PLUMB_STATUS_DISCORD_URL: want an https URL, got %q", u)
 	}
 	if u := c.AlertsURL; u != "" && !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
 		return c, fmt.Errorf("PLUMB_ALERTS_URL: want an http(s) URL, got %q", u)

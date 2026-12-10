@@ -32,8 +32,8 @@ go test -race ./...
 - **Every write is audited.** Log it as JSON with `"audit", true`, the Discord user name and
   user ID, and what changed.
 - **Two listeners, kept apart.** `:8080` (webhook, `/healthz`, `/readyz`, `/metrics`) stays
-  cluster-internal. `:8081` is the public status page and serves only the page, its assets and
-  `/api/status.json`. Nothing on it names pods, nodes, alerts or error text.
+  cluster-internal. `:8081` is the public status page and serves only the page, its assets,
+  `/api/status.json` and `/feed.xml` (notices only). Nothing on it names pods, nodes, alerts or error text.
 - **No state of its own.** Discord holds the notices; VictoriaMetrics holds the history. Don't
   add a database or volume without a decision record in `docs/decisions/`.
 - **Config** comes only through `internal/config`, from `PLUMB_*` environment variables, and

@@ -62,6 +62,7 @@ and it serves nothing but `/` and `/api/status.json`.
 | `PLUMB_STATUS_HOST` | empty | Host shown in the page footer, and the "Status page" link button (`https://<host>/`) on every alert message |
 | `PLUMB_STATUS_HOME_URL` | empty | Optional link in the page footer |
 | `PLUMB_STATUS_CLUSTER_STATS` | `true` | Show nodes ready, pods running, CPU and memory as percentages on the public page. Never counts, so outsiders don't learn the cluster's size |
+| `PLUMB_STATUS_DISCORD_URL` | empty | Optional Discord invite under "Get updates" on the status page (https only) |
 | `PLUMB_STATUS_DISCOVERY` | `false` | Also show IngressRoutes labelled `status.plumb/show: "true"` |
 | `PLUMB_NOTICES_FILE` | empty | Git-managed notices (YAML, see below) |
 | `PLUMB_NOTICE_CHANNEL_ID` | alert channel | Where `/notice` posts live |

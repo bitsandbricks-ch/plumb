@@ -86,6 +86,7 @@ type Options struct {
 	Title       string
 	Host        string        // shown in the title bar, e.g. status.example.com
 	HomeURL     string        // optional link in the footer
+	DiscordURL  string        // optional Discord invite under "Get updates"
 	Slow        time.Duration // slower than this is "degraded"
 	Location    *time.Location
 	NoticesFile string                                      // optional

@@ -411,3 +411,39 @@ func (r recordingScalar) Scalar(_ context.Context, q string) (float64, error) {
 	*r.seen = append(*r.seen, q)
 	return 0, nil
 }
+
+func TestAttentionSparksAndFeed(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, zurich)
+	c := NewChecker([]Target{{Name: "Hubra", Group: "Apps"}, {Name: "Seatbit", Group: "Apps"}},
+		Options{Title: "T", Host: "status.example.com", DiscordURL: "https://discord.example.com/invite", Location: zurich, Log: quiet()})
+	c.now = func() time.Time { return now }
+	c.record("Hubra", Degraded, 0)
+	c.record("Seatbit", Up, 0)
+	c.notices = []Notice{
+		{Title: "Slow <pages>", Kind: "incident", Services: []string{"Hubra"}, Start: now.Add(-time.Hour), Body: "Working on it."},
+		{Title: "Old", Kind: "maintenance", Start: now.AddDate(0, 0, -30), End: now.AddDate(0, 0, -30).Add(time.Hour)},
+		{Title: "Hello", Kind: "info", Start: now.Add(-time.Hour)},
+	}
+	p := c.Snapshot()
+	if len(p.Attention) != 1 || p.Attention[0].Name != "Hubra" {
+		t.Fatalf("attention %+v", p.Attention)
+	}
+	if g := p.Groups[0]; len(g.Days) != 30 || g.Days[29].State != Degraded {
+		t.Fatalf("sparkline %d days, today %v", len(g.Days), g.Days[len(g.Days)-1])
+	}
+
+	rec := httptest.NewRecorder()
+	c.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	body := rec.Body.String()
+	if strings.Count(body, `<p class="name">Hubra</p>`) != 1 || !strings.Contains(body, "Needs attention") || !strings.Contains(body, "https://discord.example.com/invite") {
+		t.Fatal("Hubra should show once, pinned under Needs attention, with the Discord link")
+	}
+
+	rec = httptest.NewRecorder()
+	c.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/feed.xml", nil))
+	feed := rec.Body.String()
+	if !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/atom+xml") || !strings.Contains(feed, "Incident: Slow &lt;pages&gt;") ||
+		strings.Contains(feed, "Old") || strings.Contains(feed, "Hello") || !strings.Contains(feed, `href="https://status.example.com/"`) {
+		t.Fatalf("feed:\n%s", feed)
+	}
+}
