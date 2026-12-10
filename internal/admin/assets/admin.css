@@ -88,3 +88,8 @@ td.mono { font-size: 12px; color: var(--muted); }
   nav a.out { margin-top: 0; }
   main { padding: 16px 16px 32px; }
 }
+.ack-group { display: inline-flex; margin: 0; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.ack-group button { border: 0; border-left: 1px solid var(--line); background: var(--panel); color: var(--ink); padding: 0 10px; min-height: 36px; font: 12px var(--mono); cursor: pointer; }
+.ack-group button:first-of-type { border-left: 0; }
+.ack-group button:hover { background: var(--soft); }
+td.ack { white-space: nowrap; text-align: right; }

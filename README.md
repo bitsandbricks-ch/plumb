@@ -21,8 +21,8 @@ line, it measures and never moves anything.
 - Optional **admin panel** on a third, mesh-only port behind authentik sign-in
   (OIDC): bot health, every alert with who acked it, Plumb's silences, all
   notices, the status page's services and where each came from, and the audit
-  log since start. Read-only for now
-  ([decision 0001](docs/decisions/0001-admin-panel.md)).
+  log since start. Operators can Ack alerts there too when `PLUMB_ADMIN_ACK`
+  is on ([decision 0001](docs/decisions/0001-admin-panel.md)).
 
 ## Read-only by design
 
@@ -80,7 +80,8 @@ and it serves nothing but `/` and `/api/status.json`. The admin listener
 | `PLUMB_OIDC_CLIENT_ID` | empty | OIDC client ID |
 | `PLUMB_OIDC_CLIENT_SECRET` or `PLUMB_OIDC_CLIENT_SECRET_FILE` | empty | OIDC client secret |
 | `PLUMB_ADMIN_VIEWER_GROUP` | empty | Groups (comma separated) that may see the panel |
-| `PLUMB_ADMIN_OPERATOR_GROUP` | empty | Groups that may also use the panel's buttons (none yet); includes viewing |
+| `PLUMB_ADMIN_OPERATOR_GROUP` | empty | Groups that may also use the panel's buttons; includes viewing |
+| `PLUMB_ADMIN_ACK` | `false` | Operators may Ack a firing alert in the panel (1h, 4h, 24h): a silence for exactly that alert, audited. Needs an operator group |
 
 Setting any of `PLUMB_OIDC_*` or `PLUMB_ADMIN_URL` turns the admin panel on and
 makes the issuer, client ID and secret, URL and viewer group required. In

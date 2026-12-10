@@ -50,6 +50,8 @@ type Sources struct {
 	LastWebhook    func() time.Time
 	MetricsPing    func(ctx context.Context) error
 	Audit          func() []audit.Entry
+	// CreateSilence is the Ack write. Used only when Options.Ack is on.
+	CreateSilence func(ctx context.Context, sil alertmanager.Silence) (string, error)
 }
 
 // Options configure the panel.
@@ -58,6 +60,8 @@ type Options struct {
 	StatusURL string // the public status page, linked from the header; optional
 	Location  *time.Location
 	Log       *slog.Logger
+	// Ack turns on the Ack buttons for operators (PLUMB_ADMIN_ACK).
+	Ack bool
 }
 
 // Server is the admin panel.
@@ -78,7 +82,9 @@ func New(auth *Auth, src Sources, opt Options) *Server {
 		opt.Log = slog.Default()
 	}
 	s := &Server{auth: auth, src: src, opt: opt, now: time.Now, tmpl: map[string]*template.Template{}}
-	funcs := template.FuncMap{"when": s.when, "ago": s.ago}
+	funcs := template.FuncMap{"when": s.when, "ago": s.ago, "table": func(rows []alertRow, p page) alertTable {
+		return alertTable{Rows: rows, CanAck: p.CanAck, CSRF: p.CSRF, Durations: ackChoices}
+	}}
 	for _, page := range []string{"message", "overview", "alerts", "silences", "notices", "services", "audit"} {
 		s.tmpl[page] = template.Must(template.New("layout.html").Funcs(funcs).ParseFS(files, "templates/layout.html", "templates/partials.html", "templates/"+page+".html"))
 	}
@@ -94,6 +100,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /login", s.login)
 	mux.HandleFunc("GET /auth/callback", s.callback)
 	mux.HandleFunc("POST /logout", s.logout)
+	if s.opt.Ack && s.src.CreateSilence != nil {
+		mux.HandleFunc("POST /alerts/ack", s.operator(s.ack))
+	}
 
 	pages := map[string]func(ctx context.Context) (any, error){
 		"/{$}":      s.overview,
@@ -116,7 +125,7 @@ func (s *Server) Handler() http.Handler {
 				s.render(w, http.StatusBadGateway, "message", page{User: &sess.user, CSRF: sess.csrf, Title: "Could not load this page", Text: err.Error()})
 				return
 			}
-			s.render(w, http.StatusOK, name, page{User: &sess.user, CSRF: sess.csrf, Nav: name, Data: data})
+			s.render(w, http.StatusOK, name, page{User: &sess.user, CSRF: sess.csrf, Nav: name, Data: data, CanAck: s.canAck(sess)})
 		}))
 	}
 	return headers(mux)
@@ -133,6 +142,7 @@ type page struct {
 	LinkText  string
 	Refresh   string
 	StatusURL string
+	CanAck    bool
 	Data      any
 }
 
@@ -171,6 +181,33 @@ func (s *Server) viewer(next func(http.ResponseWriter, *http.Request, session)) 
 		}
 		next(w, r, sess)
 	}
+}
+
+// operator wraps a write: a signed-in operator, a same-origin form post and
+// the session's CSRF token, all checked here on the server.
+func (s *Server) operator(next func(http.ResponseWriter, *http.Request, session)) http.HandlerFunc {
+	return s.viewer(func(w http.ResponseWriter, r *http.Request, sess session) {
+		if !s.validPost(r, sess) {
+			http.Error(w, "bad request", http.StatusForbidden)
+			return
+		}
+		if sess.user.Role < RoleOperator {
+			s.opt.Log.Warn("admin write denied", "audit", true, "via", "admin", "user", sess.user.Name, "user_id", sess.user.ID, "path", r.URL.Path)
+			s.render(w, http.StatusForbidden, "message", page{User: &sess.user, CSRF: sess.csrf, Title: "Operators only", Text: "Your account may look but not change anything.", Link: "/", LinkText: "Back"})
+			return
+		}
+		next(w, r, sess)
+	})
+}
+
+// validPost checks the CSRF token and the request's origin.
+func (s *Server) validPost(r *http.Request, sess session) bool {
+	r.Body = http.MaxBytesReader(nil, r.Body, 4<<10)
+	return s.sameOrigin(r) && subtle.ConstantTimeCompare([]byte(r.PostFormValue("csrf")), []byte(sess.csrf)) == 1
+}
+
+func (s *Server) canAck(sess session) bool {
+	return s.opt.Ack && s.src.CreateSilence != nil && sess.user.Role >= RoleOperator
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -220,7 +257,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/login", http.StatusSeeOther)
 		return
 	}
-	if !s.sameOrigin(r) || subtle.ConstantTimeCompare([]byte(r.PostFormValue("csrf")), []byte(sess.csrf)) != 1 {
+	if !s.validPost(r, sess) {
 		http.Error(w, "bad request", http.StatusForbidden)
 		return
 	}
@@ -252,6 +289,8 @@ type health struct {
 }
 
 type alertRow struct {
+	Fingerprint                    string
+	Labels                         map[string]string
 	Severity, Name, Summary, Where string
 	Since                          time.Time
 	State                          string // firing, acked, silenced, inhibited
@@ -354,6 +393,7 @@ func (s *Server) alerts(ctx context.Context) ([]alertRow, error) {
 	var out []alertRow
 	for _, a := range list {
 		r := alertRow{
+			Fingerprint: a.Fingerprint, Labels: a.Labels,
 			Severity: cmp.Or(a.Labels["severity"], "none"), Name: a.Labels["alertname"],
 			Summary: cmp.Or(a.Annotations["summary"], a.Annotations["description"]),
 			Where:   cmp.Or(a.Labels["namespace"], a.Labels["job"], a.Labels["instance"]),

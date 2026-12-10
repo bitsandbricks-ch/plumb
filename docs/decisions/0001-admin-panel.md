@@ -27,9 +27,10 @@ ability opted into on its own.
 - **Sessions in memory**: a random 256-bit ID in a `__Host-` cookie (Secure, HttpOnly,
   SameSite=Strict), 8 hours, no refresh. A restart signs everyone out. No database, no volume,
   no signing key to manage. One replica, like the bot itself.
-- **Writes, one at a time, each behind its own setting, off by default.** The panel reuses the
-  exact code paths Discord uses: Ack creates the same Alertmanager silence for the same alert
-  group with the same durations; notices are Plumb's own Discord messages, as with `/notice`, so
+- **Writes, one at a time, each behind its own setting, off by default.** Ack creates an
+  Alertmanager silence with the same durations as Discord (1h, 4h, 24h), but for exactly one
+  alert: the panel lists alerts, not Discord's alert groups, and Plumb takes the labels from
+  Alertmanager by fingerprint, never from the form; notices are Plumb's own Discord messages, as with `/notice`, so
   Discord stays the only store. Each write needs the operator role, a CSRF token and a
   same-origin `Origin`, and is audited like the Discord one, with `"via": "admin"`. The first PR
   is read-only; Ack and notices follow as separate PRs.
