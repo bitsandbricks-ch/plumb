@@ -47,7 +47,7 @@ Neither is logged or shown in any response.
   it, Plumb makes a random token when none is set, so the webhook stays closed.
 - One Discord role covers both reading (`/status`) and writing (Ack, `/notice`). The handbook's
   `viewer` and `operator` split is not modelled yet.
-- The public page shows only service names, up or down per day, outage times and notice titles. Node, pod, CPU and memory numbers are off unless `PLUMB_STATUS_CLUSTER_STATS` is set; alert counts are never public.
+- The public page shows only service names, up or down per day, outage times and notice titles. Cluster health shows as percentages only (nodes ready, pods running, CPU, memory), never counts, and `PLUMB_STATUS_CLUSTER_STATS=false` turns it off; alert counts are never public.
 - Anyone who can reach `:8080` can read `/metrics`; it holds only per-service up or down values.
 - Audit lines go to the container log; how long they are kept depends on the cluster's log
   retention.

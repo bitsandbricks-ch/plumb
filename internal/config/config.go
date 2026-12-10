@@ -47,7 +47,7 @@ type Config struct {
 	StatusSlow         time.Duration
 	StatusHost         string // shown in the page's title bar
 	StatusHomeURL      string // optional footer link
-	StatusClusterStats bool   // public node, pod, CPU and memory numbers
+	StatusClusterStats bool   // public node, pod, CPU and memory percentages
 	NoticesFile        string // git-managed notices (ConfigMap), optional
 	Discovery          bool   // list opted-in IngressRoutes
 	NoticeChannel      string // Discord channel for /notice; empty = alert channel
@@ -97,7 +97,7 @@ func FromEnv() (Config, error) {
 	if c.StatusSlow, err = time.ParseDuration(env("PLUMB_STATUS_SLOW", "2s")); err != nil {
 		return c, fmt.Errorf("PLUMB_STATUS_SLOW: %w", err)
 	}
-	if c.StatusClusterStats, err = strconv.ParseBool(env("PLUMB_STATUS_CLUSTER_STATS", "false")); err != nil {
+	if c.StatusClusterStats, err = strconv.ParseBool(env("PLUMB_STATUS_CLUSTER_STATS", "true")); err != nil {
 		return c, fmt.Errorf("PLUMB_STATUS_CLUSTER_STATS: %w", err)
 	}
 	if c.Discovery, err = strconv.ParseBool(env("PLUMB_STATUS_DISCOVERY", "false")); err != nil {

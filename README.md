@@ -16,8 +16,8 @@ line, it measures and never moves anything.
   30 or 90 days of daily uptime with a tap-for-detail per day, notices (from
   `/notice` and from a git-managed `notices.yaml`) and past incidents (detected
   outages plus written notes). The headline names what is wrong; problems sort
-  first. Light, dark or system theme. Cluster numbers are off unless
-  `PLUMB_STATUS_CLUSTER_STATS` is set.
+  first. Light, dark or system theme. Cluster health shows as
+  percentages only (nodes ready, pods running, CPU, memory).
 
 ## Read-only by design
 
@@ -60,7 +60,7 @@ and it serves nothing but `/` and `/api/status.json`.
 | `PLUMB_STATUS_SLOW` | `2s` | Slower than this shows as "Degraded" |
 | `PLUMB_STATUS_HOST` | empty | Host shown in the page footer, and the "Status page" link button (`https://<host>/`) on every alert message |
 | `PLUMB_STATUS_HOME_URL` | empty | Optional link in the page footer |
-| `PLUMB_STATUS_CLUSTER_STATS` | `false` | Show node, pod, CPU and memory numbers on the public page. Off, because they tell outsiders how big the cluster is |
+| `PLUMB_STATUS_CLUSTER_STATS` | `true` | Show nodes ready, pods running, CPU and memory as percentages on the public page. Never counts, so outsiders don't learn the cluster's size |
 | `PLUMB_STATUS_DISCOVERY` | `false` | Also show IngressRoutes labelled `status.plumb/show: "true"` |
 | `PLUMB_NOTICES_FILE` | empty | Git-managed notices (YAML, see below) |
 | `PLUMB_NOTICE_CHANNEL_ID` | alert channel | Where `/notice` posts live |
