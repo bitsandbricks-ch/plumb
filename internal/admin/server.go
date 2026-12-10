@@ -43,7 +43,7 @@ type Service struct {
 type Sources struct {
 	Alerts         func(ctx context.Context) ([]alertmanager.ActiveAlert, error)
 	Silences       func(ctx context.Context) ([]alertmanager.SilenceInfo, error)
-	DiscordNotices func(ctx context.Context) ([]statuspage.Notice, error)
+	DiscordNotices func(ctx context.Context) ([]DiscordNotice, error)
 	FileNotices    func() ([]statuspage.Notice, error)
 	Services       func() []Service
 	DiscordReady   func() bool
@@ -52,6 +52,16 @@ type Sources struct {
 	Audit          func() []audit.Entry
 	// CreateSilence is the Ack write. Used only when Options.Ack is on.
 	CreateSilence func(ctx context.Context, sil alertmanager.Silence) (string, error)
+	// PostNotice and ResolveNotice are the notice writes, used only when
+	// Options.Notices is on. by names the person, as shown in Discord.
+	PostNotice    func(ctx context.Context, form NoticeForm, by string) (statuspage.Notice, error)
+	ResolveNotice func(ctx context.Context, id, by string) (statuspage.Notice, error)
+}
+
+// DiscordNotice is a notice posted as Plumb's message in Discord.
+type DiscordNotice struct {
+	ID     string // the Discord message ID
+	Notice statuspage.Notice
 }
 
 // Options configure the panel.
@@ -62,6 +72,8 @@ type Options struct {
 	Log       *slog.Logger
 	// Ack turns on the Ack buttons for operators (PLUMB_ADMIN_ACK).
 	Ack bool
+	// Notices lets operators post and resolve notices (PLUMB_ADMIN_NOTICES).
+	Notices bool
 }
 
 // Server is the admin panel.
@@ -84,6 +96,8 @@ func New(auth *Auth, src Sources, opt Options) *Server {
 	s := &Server{auth: auth, src: src, opt: opt, now: time.Now, tmpl: map[string]*template.Template{}}
 	funcs := template.FuncMap{"when": s.when, "ago": s.ago, "table": func(rows []alertRow, p page) alertTable {
 		return alertTable{Rows: rows, CanAck: p.CanAck, CSRF: p.CSRF, Durations: ackChoices}
+	}, "notice": func(row noticeRow, p page) noticeView {
+		return noticeView{noticeRow: row, CanResolve: p.CanNotice && row.ID != "" && !row.Past, CSRF: p.CSRF}
 	}}
 	for _, page := range []string{"message", "overview", "alerts", "silences", "notices", "services", "audit"} {
 		s.tmpl[page] = template.Must(template.New("layout.html").Funcs(funcs).ParseFS(files, "templates/layout.html", "templates/partials.html", "templates/"+page+".html"))
@@ -102,6 +116,10 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /logout", s.logout)
 	if s.opt.Ack && s.src.CreateSilence != nil {
 		mux.HandleFunc("POST /alerts/ack", s.operator(s.ack))
+	}
+	if s.noticesOn() {
+		mux.HandleFunc("POST /notices", s.operator(s.postNotice))
+		mux.HandleFunc("POST /notices/resolve", s.operator(s.resolveNotice))
 	}
 
 	pages := map[string]func(ctx context.Context) (any, error){
@@ -125,7 +143,7 @@ func (s *Server) Handler() http.Handler {
 				s.render(w, http.StatusBadGateway, "message", page{User: &sess.user, CSRF: sess.csrf, Title: "Could not load this page", Text: err.Error()})
 				return
 			}
-			s.render(w, http.StatusOK, name, page{User: &sess.user, CSRF: sess.csrf, Nav: name, Data: data, CanAck: s.canAck(sess)})
+			s.render(w, http.StatusOK, name, page{User: &sess.user, CSRF: sess.csrf, Nav: name, Data: data, CanAck: s.canAck(sess), CanNotice: s.canNotice(sess)})
 		}))
 	}
 	return headers(mux)
@@ -143,6 +161,7 @@ type page struct {
 	Refresh   string
 	StatusURL string
 	CanAck    bool
+	CanNotice bool
 	Data      any
 }
 
@@ -202,7 +221,7 @@ func (s *Server) operator(next func(http.ResponseWriter, *http.Request, session)
 
 // validPost checks the CSRF token and the request's origin.
 func (s *Server) validPost(r *http.Request, sess session) bool {
-	r.Body = http.MaxBytesReader(nil, r.Body, 4<<10)
+	r.Body = http.MaxBytesReader(nil, r.Body, 16<<10)
 	return s.sameOrigin(r) && subtle.ConstantTimeCompare([]byte(r.PostFormValue("csrf")), []byte(sess.csrf)) == 1
 }
 
@@ -299,6 +318,7 @@ type alertRow struct {
 
 type noticeRow struct {
 	statuspage.Notice
+	ID     string // Discord message ID; empty for git notices
 	Source string
 	Past   bool
 }
@@ -489,24 +509,26 @@ func (s *Server) notices(ctx context.Context) ([]noticeRow, error) {
 	now := s.now()
 	var out []noticeRow
 	var errs []string
-	add := func(ns []statuspage.Notice, source string) {
-		for _, n := range ns {
-			out = append(out, noticeRow{Notice: n, Source: source, Past: !n.End.IsZero() && !n.End.After(now)})
-		}
+	add := func(n statuspage.Notice, id, source string) {
+		out = append(out, noticeRow{Notice: n, ID: id, Source: source, Past: !n.End.IsZero() && !n.End.After(now)})
 	}
 	if s.src.DiscordNotices != nil {
 		ns, err := s.src.DiscordNotices(ctx)
 		if err != nil {
 			errs = append(errs, "Discord: "+truncate(err.Error(), 200))
 		}
-		add(ns, "Discord")
+		for _, n := range ns {
+			add(n.Notice, n.ID, "Discord")
+		}
 	}
 	if s.src.FileNotices != nil {
 		ns, err := s.src.FileNotices()
 		if err != nil {
 			errs = append(errs, "notices file: "+truncate(err.Error(), 200))
 		}
-		add(ns, "git")
+		for _, n := range ns {
+			add(n, "", "git")
+		}
 	}
 	slices.SortStableFunc(out, func(a, b noticeRow) int { return b.Start.Compare(a.Start) })
 	if len(errs) > 0 {

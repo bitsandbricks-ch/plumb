@@ -19,5 +19,7 @@
 {{define "notice"}}
 <div class="notice"><p><span class="kind {{.Kind}}">{{.Kind}}</span> <b>{{.Title}}</b></p>
 <p class="sub mono">{{when .Start}}{{if not .End.IsZero}} – {{when .End}}{{end}} · from {{.Source}}{{if eq .Source "git"}} (read-only here){{end}}</p>
-{{if .Body}}<p>{{.Body}}</p>{{end}}</div>
+{{if .Body}}<p>{{.Body}}</p>{{end}}
+{{if .CanResolve}}<form method="post" action="/notices/resolve" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="notice" value="{{.ID}}"><button type="submit" class="secondary">Resolve</button></form>{{end}}
+</div>
 {{end}}

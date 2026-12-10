@@ -18,7 +18,7 @@
 <section>
   <div class="head"><h2>Notices on the status page</h2><a href="/notices">All notices</a></div>
   {{if not .Notices}}<p class="empty">No current or upcoming notices.</p>{{end}}
-  {{range .Notices}}{{template "notice" .}}{{end}}
+  {{range .Notices}}{{template "notice" (notice . $)}}{{end}}
 </section>
 <section>
   <div class="head"><h2>Audit log</h2><a href="/audit">All entries</a></div>

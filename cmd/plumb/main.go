@@ -167,7 +167,15 @@ func adminPanel(cfg config.Config, bot *discord.Bot, am *alertmanager.Client, me
 	}, nil, log)
 	src := admin.Sources{
 		Alerts: am.AllAlerts, Silences: am.Silences,
-		DiscordNotices: bot.Notices, DiscordReady: bot.Ready, LastWebhook: bot.LastWebhook,
+		DiscordNotices: func(ctx context.Context) ([]admin.DiscordNotice, error) {
+			msgs, err := bot.NoticeMessages(ctx)
+			var out []admin.DiscordNotice
+			for _, m := range msgs {
+				out = append(out, admin.DiscordNotice{ID: m.ID, Notice: m.Notice})
+			}
+			return out, err
+		},
+		DiscordReady: bot.Ready, LastWebhook: bot.LastWebhook,
 		MetricsPing: func(ctx context.Context) error {
 			_, err := metrics.Query(ctx, "vector(1)")
 			return err
@@ -175,6 +183,16 @@ func adminPanel(cfg config.Config, bot *discord.Bot, am *alertmanager.Client, me
 		Audit: auditLog.Entries,
 		// Only reached when PLUMB_ADMIN_ACK is on, and only by operators.
 		CreateSilence: am.CreateSilence,
+		// Only reached when PLUMB_ADMIN_NOTICES is on, and only by operators.
+		PostNotice: func(ctx context.Context, f admin.NoticeForm, by string) (statuspage.Notice, error) {
+			n, err := bot.BuildNotice(discord.NoticeInput{Kind: f.Kind, Title: f.Title, Details: f.Details,
+				Services: f.Services, Start: f.Start, Duration: f.Duration})
+			if err != nil {
+				return n, err
+			}
+			return n, bot.PostNotice(ctx, n, by)
+		},
+		ResolveNotice: bot.ResolveNotice,
 	}
 	if cfg.NoticesFile != "" {
 		src.FileNotices = func() ([]statuspage.Notice, error) { return statuspage.LoadNotices(cfg.NoticesFile) }
@@ -197,5 +215,5 @@ func adminPanel(cfg config.Config, bot *discord.Bot, am *alertmanager.Client, me
 		}
 	}
 	loc, _ := time.LoadLocation(cfg.TimeZone)
-	return admin.New(auth, src, admin.Options{URL: cfg.Admin.URL, StatusURL: cfg.StatusURL(), Location: loc, Log: log, Ack: cfg.Admin.Ack}).Handler()
+	return admin.New(auth, src, admin.Options{URL: cfg.Admin.URL, StatusURL: cfg.StatusURL(), Location: loc, Log: log, Ack: cfg.Admin.Ack, Notices: cfg.Admin.Notices}).Handler()
 }
