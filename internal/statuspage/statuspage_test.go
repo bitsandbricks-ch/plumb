@@ -372,3 +372,42 @@ func TestDayNotesAndNoStats(t *testing.T) {
 		t.Fatal("page shows cluster numbers")
 	}
 }
+
+func TestPlatformChecks(t *testing.T) {
+	q := fakeScalar{cqControlTotal: 3, cqControlReady: 2}
+	c := Cluster{Q: q}
+	if s := c.ControlPlane(context.Background()); s != Degraded {
+		t.Fatalf("control plane %s", s)
+	}
+	q[cqControlReady] = 3
+	if s := c.ControlPlane(context.Background()); s != Up {
+		t.Fatalf("control plane %s", s)
+	}
+	check := c.Workload("operations", "(vmalert|alertmanager).*")
+	if s := check(context.Background()); s != Unknown {
+		t.Fatalf("nothing matched should be unknown, got %s", s)
+	}
+	// Find the two queries the check builds and answer them.
+	var want, ready string
+	rec := recordingScalar{seen: &[]string{}}
+	Cluster{Q: rec}.Workload("operations", "(vmalert|alertmanager).*")(context.Background())
+	want, ready = (*rec.seen)[0], (*rec.seen)[1]
+	for _, w := range []string{`namespace="operations"`, `deployment=~"(vmalert|alertmanager).*"`, `statefulset=~`, `daemonset=~`, "or vector(0)"} {
+		if !strings.Contains(want, w) || !strings.Contains(ready, w) {
+			t.Fatalf("queries lack %q:\n%s\n%s", w, want, ready)
+		}
+	}
+	for r, st := range map[float64]State{2: Up, 1: Degraded, 0: Down} {
+		got := Cluster{Q: fakeScalar{want: 2, ready: r}}.Workload("operations", "(vmalert|alertmanager).*")(context.Background())
+		if got != st {
+			t.Errorf("%v of 2 ready: got %s want %s", r, got, st)
+		}
+	}
+}
+
+type recordingScalar struct{ seen *[]string }
+
+func (r recordingScalar) Scalar(_ context.Context, q string) (float64, error) {
+	*r.seen = append(*r.seen, q)
+	return 0, nil
+}

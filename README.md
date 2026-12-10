@@ -56,6 +56,7 @@ and it serves nothing but `/` and `/api/status.json`.
 | `PLUMB_STATUS_ADDR` | `:8081` | Public status page listener |
 | `PLUMB_STATUS_TITLE` | `BitsAndBricks status` | Page title |
 | `PLUMB_STATUS_SERVICES` | empty (page off) | `Name=https://url,Other=https://url2` |
+| `PLUMB_STATUS_PLATFORM` | empty | Extra rows under "Platform", from kube-state-metrics: `Name=namespace/name-regex`, comma separated, for example `Grafana=operations/grafana.*,Flux=flux-system/.*`. A row is up when every matching deployment, statefulset and daemonset is ready, degraded when some are, down when none are |
 | `PLUMB_STATUS_INTERVAL` | `60s` | Probe interval |
 | `PLUMB_STATUS_SLOW` | `2s` | Slower than this shows as "Degraded" |
 | `PLUMB_STATUS_HOST` | empty | Host shown in the page footer, and the "Status page" link button (`https://<host>/`) on every alert message |

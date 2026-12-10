@@ -85,6 +85,10 @@ func run(log *slog.Logger) error {
 		checker = statuspage.NewChecker(static, opt)
 		cluster := statuspage.Cluster{Q: metrics, AM: am}
 		checker.AddComponent(statuspage.Component{Name: "Kubernetes cluster", Check: cluster.Check})
+		checker.AddComponent(statuspage.Component{Name: "Kubernetes control plane", Check: cluster.ControlPlane})
+		for _, w := range cfg.StatusPlatform {
+			checker.AddComponent(statuspage.Component{Name: w.Name, Check: cluster.Workload(w.Namespace, w.Pattern)})
+		}
 		checker.AddComponent(statuspage.Component{Name: "Discord bot", Check: func(context.Context) statuspage.State {
 			if bot.Ready() {
 				return statuspage.Up

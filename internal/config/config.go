@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -43,6 +44,7 @@ type Config struct {
 	StatusAddr         string
 	StatusTitle        string
 	StatusServices     []Service
+	StatusPlatform     []Workload // extra "Platform" rows: workload readiness from kube-state-metrics
 	StatusInterval     time.Duration
 	StatusSlow         time.Duration
 	StatusHost         string // shown in the page's title bar
@@ -115,6 +117,9 @@ func FromEnv() (Config, error) {
 	if c.StatusServices, err = ParseServices(os.Getenv("PLUMB_STATUS_SERVICES")); err != nil {
 		return c, err
 	}
+	if c.StatusPlatform, err = ParsePlatform(os.Getenv("PLUMB_STATUS_PLATFORM")); err != nil {
+		return c, err
+	}
 
 	var missing []string
 	for k, v := range map[string]string{
@@ -147,6 +152,44 @@ func ParseServices(s string) ([]Service, error) {
 			return nil, fmt.Errorf("PLUMB_STATUS_SERVICES: bad entry %q, want Name=https://url", part)
 		}
 		out = append(out, Service{Name: name, URL: url})
+	}
+	return out, nil
+}
+
+// Workload is one "Platform" row: the pods of the deployments, statefulsets
+// and daemonsets in Namespace whose name fully matches Pattern.
+type Workload struct {
+	Name      string
+	Namespace string
+	Pattern   string
+}
+
+var (
+	nsName      = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+	workloadPat = regexp.MustCompile(`^[a-zA-Z0-9._*+?|()\[\]-]+$`)
+)
+
+// ParsePlatform parses "Grafana=operations/grafana.*,Flux=flux-system/.*".
+// Pattern is a regular expression on the workload name; only plain name
+// characters and regex operators are allowed, so it can't break out of the
+// PromQL string it goes into.
+func ParsePlatform(s string) ([]Workload, error) {
+	var out []Workload
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		name, sel, ok := strings.Cut(part, "=")
+		ns, pat, ok2 := strings.Cut(strings.TrimSpace(sel), "/")
+		name = strings.TrimSpace(name)
+		if !ok || !ok2 || name == "" || !nsName.MatchString(ns) || !workloadPat.MatchString(pat) {
+			return nil, fmt.Errorf("PLUMB_STATUS_PLATFORM: bad entry %q, want Name=namespace/name-regex", part)
+		}
+		if _, err := regexp.Compile(pat); err != nil {
+			return nil, fmt.Errorf("PLUMB_STATUS_PLATFORM: %q: %w", part, err)
+		}
+		out = append(out, Workload{Name: name, Namespace: ns, Pattern: pat})
 	}
 	return out, nil
 }

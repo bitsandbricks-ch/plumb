@@ -55,7 +55,7 @@
     document.querySelectorAll(".bars").forEach(function (bars) {
       var buttons = bars.querySelectorAll("button");
       if (buttons.length) buttons[buttons.length - 1].tabIndex = 0;
-      var detail = bars.closest(".row").querySelector(".day");
+      var detail = bars.closest(".card").querySelector(".day");
       function show(b) {
         var open = b.getAttribute("aria-expanded") === "true";
         buttons.forEach(function (x) { x.setAttribute("aria-expanded", "false"); });
