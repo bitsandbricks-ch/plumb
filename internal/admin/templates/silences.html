@@ -1,0 +1,9 @@
+{{define "content"}}
+<h1>Silences</h1>
+<p class="lead">Silences Plumb made (Ack), active and pending, plus those that ended in the last day.</p>
+{{if not .Data}}<p class="empty">No silences from Plumb.</p>{{else}}
+<div class="scroll"><table>
+<thead><tr><th>Acked by</th><th>Matches</th><th>Until</th><th>State</th><th>ID</th></tr></thead>
+<tbody>{{range .Data}}<tr><td><b>{{.By}}</b>{{if .Comment}}<p class="sub">{{.Comment}}</p>{{end}}</td><td class="mono">{{.Matchers}}</td><td class="mono">{{when .Ends}}</td><td class="mono">{{.State}}</td><td class="mono">{{.ID}}</td></tr>{{end}}</tbody>
+</table></div>{{end}}
+{{end}}

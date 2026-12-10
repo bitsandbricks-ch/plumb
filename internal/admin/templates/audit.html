@@ -1,0 +1,9 @@
+{{define "content"}}
+<h1>Audit log</h1>
+<p class="lead">Every audited action since Plumb last started, newest first. The container log keeps the full record.</p>
+{{if not .Data}}<p class="empty">Nothing since Plumb started.</p>{{else}}
+<div class="scroll"><table>
+<thead><tr><th>When</th><th>Who</th><th>What</th><th>Via</th><th>Details</th></tr></thead>
+<tbody>{{range .Data}}<tr><td class="mono">{{when .Time}}</td><td><b>{{.Who}}</b>{{if .ID}}<p class="sub mono">{{.ID}}</p>{{end}}</td><td>{{.What}}</td><td>{{.Via}}</td><td class="mono">{{.Details}}</td></tr>{{end}}</tbody>
+</table></div>{{end}}
+{{end}}

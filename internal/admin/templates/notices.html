@@ -1,0 +1,13 @@
+{{define "content"}}
+<h1>Notices</h1>
+<p class="lead">What the public status page shows: notices posted with /notice in Discord and those in the git-managed notices file.</p>
+{{with .Data}}
+{{if .Error}}<p class="err">{{.Error}}</p>{{end}}
+<section><div class="head"><h2>Current and upcoming</h2></div>
+{{if not .Current}}<p class="empty">None.</p>{{end}}
+{{range .Current}}{{template "notice" .}}{{end}}</section>
+<section><div class="head"><h2>Past</h2></div>
+{{if not .Past}}<p class="empty">None.</p>{{end}}
+{{range .Past}}{{template "notice" .}}{{end}}</section>
+{{end}}
+{{end}}

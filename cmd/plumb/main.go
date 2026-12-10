@@ -16,7 +16,9 @@ import (
 
 	"github.com/bwmarrin/discordgo"
 
+	"github.com/bitsandbricks-ch/plumb/internal/admin"
 	"github.com/bitsandbricks-ch/plumb/internal/alertmanager"
+	"github.com/bitsandbricks-ch/plumb/internal/audit"
 	"github.com/bitsandbricks-ch/plumb/internal/config"
 	"github.com/bitsandbricks-ch/plumb/internal/discord"
 	"github.com/bitsandbricks-ch/plumb/internal/prom"
@@ -27,14 +29,16 @@ import (
 var version = "dev"
 
 func main() {
-	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
-	if err := run(log); err != nil {
+	// Audit lines also go to an in-memory ring for the admin panel.
+	auditLog := audit.NewRing(500)
+	log := slog.New(audit.NewHandler(slog.NewJSONHandler(os.Stdout, nil), auditLog))
+	if err := run(log, auditLog); err != nil {
 		log.Error("plumb stopped", "err", err)
 		os.Exit(1)
 	}
 }
 
-func run(log *slog.Logger) error {
+func run(log *slog.Logger, auditLog *audit.Ring) error {
 	cfg, err := config.FromEnv()
 	if err != nil {
 		return err
@@ -123,6 +127,12 @@ func run(log *slog.Logger) error {
 			ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second,
 		})
 	}
+	if cfg.Admin.Enabled() {
+		servers = append(servers, &http.Server{
+			Addr: cfg.Admin.Addr, Handler: adminPanel(cfg, bot, am, metrics, checker, auditLog, log),
+			ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second,
+		})
+	}
 
 	errc := make(chan error, len(servers))
 	for _, s := range servers {
@@ -132,7 +142,7 @@ func run(log *slog.Logger) error {
 			}
 		}()
 	}
-	log.Info("plumb started", "version", version, "listen", cfg.ListenAddr, "status", cfg.StatusAddr)
+	log.Info("plumb started", "version", version, "listen", cfg.ListenAddr, "status", cfg.StatusAddr, "admin", cfg.Admin.Enabled())
 
 	select {
 	case <-ctx.Done():
@@ -145,4 +155,45 @@ func run(log *slog.Logger) error {
 		_ = s.Shutdown(shutdown)
 	}
 	return nil
+}
+
+// adminPanel wires the read-only admin panel to what Plumb already reads.
+func adminPanel(cfg config.Config, bot *discord.Bot, am *alertmanager.Client, metrics *prom.Client,
+	checker *statuspage.Checker, auditLog *audit.Ring, log *slog.Logger) http.Handler {
+	auth := admin.NewAuth(admin.AuthConfig{
+		Issuer: cfg.Admin.Issuer, ClientID: cfg.Admin.ClientID, ClientSecret: cfg.Admin.ClientSecret,
+		RedirectURL:  cfg.Admin.URL + "/auth/callback",
+		ViewerGroups: cfg.Admin.ViewerGroups, OperatorGroups: cfg.Admin.OperatorGroups,
+	}, nil, log)
+	src := admin.Sources{
+		Alerts: am.AllAlerts, Silences: am.Silences,
+		DiscordNotices: bot.Notices, DiscordReady: bot.Ready, LastWebhook: bot.LastWebhook,
+		MetricsPing: func(ctx context.Context) error {
+			_, err := metrics.Query(ctx, "vector(1)")
+			return err
+		},
+		Audit: auditLog.Entries,
+	}
+	if cfg.NoticesFile != "" {
+		src.FileNotices = func() ([]statuspage.Notice, error) { return statuspage.LoadNotices(cfg.NoticesFile) }
+	}
+	if checker != nil {
+		static := map[string]bool{}
+		for _, s := range cfg.StatusServices {
+			static[s.Name] = true
+		}
+		src.Services = func() []admin.Service {
+			var out []admin.Service
+			for _, t := range checker.Targets() {
+				from := "IngressRoute label"
+				if static[t.Name] {
+					from = "setting"
+				}
+				out = append(out, admin.Service{Name: t.Name, Group: t.Group, URL: t.URL, Source: from})
+			}
+			return out
+		}
+	}
+	loc, _ := time.LoadLocation(cfg.TimeZone)
+	return admin.New(auth, src, admin.Options{URL: cfg.Admin.URL, StatusURL: cfg.StatusURL(), Location: loc, Log: log}).Handler()
 }

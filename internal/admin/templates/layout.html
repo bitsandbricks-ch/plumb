@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+{{if .Refresh}}<meta http-equiv="refresh" content="{{.Refresh}}">{{end}}
+<title>{{if .Title}}{{.Title}} · {{end}}Plumb admin</title>
+<link rel="stylesheet" href="/assets/admin.css">
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="/"><img src="/assets/favicon.svg" alt="" width="24" height="24"> Plumb admin</a>
+  <span class="tag">internal · mesh only</span>
+  {{with .User}}
+  <span class="who">{{.Name}} · {{.Role}}</span>
+  <form method="post" action="/logout"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button type="submit">Sign out</button></form>
+  {{end}}
+</header>
+{{if .User}}
+<div class="frame">
+<nav aria-label="Admin sections">
+  <a href="/" {{if eq .Nav "overview"}}aria-current="page"{{end}}>Overview</a>
+  <a href="/alerts" {{if eq .Nav "alerts"}}aria-current="page"{{end}}>Alerts</a>
+  <a href="/silences" {{if eq .Nav "silences"}}aria-current="page"{{end}}>Silences</a>
+  <a href="/notices" {{if eq .Nav "notices"}}aria-current="page"{{end}}>Notices</a>
+  <a href="/services" {{if eq .Nav "services"}}aria-current="page"{{end}}>Status page</a>
+  <a href="/audit" {{if eq .Nav "audit"}}aria-current="page"{{end}}>Audit log</a>
+  {{if .StatusURL}}<a class="out" href="{{.StatusURL}}" rel="noopener">Public status page</a>{{end}}
+</nav>
+<main>{{template "content" .}}</main>
+</div>
+{{else}}
+<main class="alone">{{template "content" .}}</main>
+{{end}}
+</body>
+</html>

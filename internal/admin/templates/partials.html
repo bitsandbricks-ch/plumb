@@ -1,0 +1,19 @@
+{{define "alert-table"}}
+<div class="scroll"><table>
+<thead><tr><th>Severity</th><th>Alert</th><th>Where</th><th>Since</th><th>State</th></tr></thead>
+<tbody>
+{{range .}}<tr>
+<td><span class="sev {{.Severity}}">{{.Severity}}</span></td>
+<td><b>{{.Name}}</b>{{if .Summary}}<p class="sub">{{.Summary}}</p>{{end}}</td>
+<td class="mono">{{.Where}}</td>
+<td class="mono">{{ago .Since}}</td>
+<td class="mono">{{.State}}{{if .Note}} {{.Note}}{{end}}</td>
+</tr>{{end}}
+</tbody></table></div>
+{{end}}
+
+{{define "notice"}}
+<div class="notice"><p><span class="kind {{.Kind}}">{{.Kind}}</span> <b>{{.Title}}</b></p>
+<p class="sub mono">{{when .Start}}{{if not .End.IsZero}} – {{when .End}}{{end}} · from {{.Source}}{{if eq .Source "git"}} (read-only here){{end}}</p>
+{{if .Body}}<p>{{.Body}}</p>{{end}}</div>
+{{end}}

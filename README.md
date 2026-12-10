@@ -18,6 +18,11 @@ line, it measures and never moves anything.
   outages plus written notes). The headline names what is wrong; problems sort
   first. Light, dark or system theme. Cluster health shows as
   percentages only (nodes ready, pods running, CPU, memory).
+- Optional **admin panel** on a third, mesh-only port behind authentik sign-in
+  (OIDC): bot health, every alert with who acked it, Plumb's silences, all
+  notices, the status page's services and where each came from, and the audit
+  log since start. Read-only for now
+  ([decision 0001](docs/decisions/0001-admin-panel.md)).
 
 ## Read-only by design
 
@@ -25,7 +30,7 @@ line, it measures and never moves anything.
 | --- | --- |
 | Kubernetes API | get/list on Traefik IngressRoutes only, for status page discovery (optional) |
 | VictoriaMetrics | read (PromQL queries) |
-| Alertmanager | read alerts, create silences (the Ack button), nothing else |
+| Alertmanager | read alerts and silences, create silences (the Ack button), nothing else |
 | Discord | send, edit and read back its own messages in its channels, slash commands |
 
 Commands and buttons only work in the configured server and only for members
@@ -36,7 +41,9 @@ an Ack can never mute everything.
 There is no public endpoint for Discord: Plumb connects out to the Discord
 gateway. The internal listener (`:8080`, webhook and health checks) must stay
 cluster-internal; only the status listener (`:8081`) may be routed publicly,
-and it serves nothing but `/` and `/api/status.json`.
+and it serves nothing but `/` and `/api/status.json`. The admin listener
+(`:8082`, only when the OIDC settings are given) is routed through the internal
+(mesh) ingress only, never publicly.
 
 ## Configuration
 
@@ -67,6 +74,20 @@ and it serves nothing but `/` and `/api/status.json`.
 | `PLUMB_NOTICES_FILE` | empty | Git-managed notices (YAML, see below) |
 | `PLUMB_NOTICE_CHANNEL_ID` | alert channel | Where `/notice` posts live |
 | `PLUMB_TIMEZONE` | `Europe/Zurich` | Times on the page and in `/notice` |
+| `PLUMB_ADMIN_ADDR` | `:8082` | Admin panel listener (mesh only) |
+| `PLUMB_ADMIN_URL` | empty | The panel's own `https://` URL; the OIDC redirect is `<url>/auth/callback` |
+| `PLUMB_OIDC_ISSUER` | empty (panel off) | OIDC issuer, for authentik `https://auth.example.com/application/o/plumb/` |
+| `PLUMB_OIDC_CLIENT_ID` | empty | OIDC client ID |
+| `PLUMB_OIDC_CLIENT_SECRET` or `PLUMB_OIDC_CLIENT_SECRET_FILE` | empty | OIDC client secret |
+| `PLUMB_ADMIN_VIEWER_GROUP` | empty | Groups (comma separated) that may see the panel |
+| `PLUMB_ADMIN_OPERATOR_GROUP` | empty | Groups that may also use the panel's buttons (none yet); includes viewing |
+
+Setting any of `PLUMB_OIDC_*` or `PLUMB_ADMIN_URL` turns the admin panel on and
+makes the issuer, client ID and secret, URL and viewer group required. In
+authentik: an OAuth2/OpenID provider (confidential client, redirect URI
+`<PLUMB_ADMIN_URL>/auth/callback`, scopes `openid` and `profile`, which carries
+`groups`), an application bound to the viewer and operator groups, and MFA in
+the sign-in flow.
 
 Status page discovery (on an IngressRoute):
 

@@ -1,0 +1,5 @@
+{{define "content"}}
+<h1>Alerts</h1>
+<p class="lead">Everything Alertmanager knows right now, silenced and inhibited alerts included. Ack stays in Discord.</p>
+{{if not .Data}}<p class="empty">No alerts.</p>{{else}}{{template "alert-table" .Data}}{{end}}
+{{end}}

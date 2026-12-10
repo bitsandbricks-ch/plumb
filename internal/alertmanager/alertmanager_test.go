@@ -52,3 +52,29 @@ func TestActiveAlertsError(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestAllAlertsAndSilences(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("only reads expected, got %s", r.Method)
+		}
+		switch r.URL.Path {
+		case "/api/v2/alerts":
+			_, _ = w.Write([]byte(`[{"labels":{"alertname":"X"},"fingerprint":"f1","status":{"state":"suppressed","silencedBy":["s1"]}}]`))
+		case "/api/v2/silences":
+			_, _ = w.Write([]byte(`[{"id":"s1","createdBy":"mike (Discord via Plumb)","status":{"state":"active"}}]`))
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL)
+	alerts, err := c.AllAlerts(context.Background())
+	if err != nil || len(alerts) != 1 || alerts[0].Status.SilencedBy[0] != "s1" {
+		t.Fatalf("alerts=%+v err=%v", alerts, err)
+	}
+	sil, err := c.Silences(context.Background())
+	if err != nil || len(sil) != 1 || sil[0].Status.State != "active" {
+		t.Fatalf("silences=%+v err=%v", sil, err)
+	}
+}
