@@ -1,0 +1,31 @@
+{{define "content"}}
+<h1>Overview</h1>
+{{with .Data}}
+<div class="cards">
+{{range .Health}}
+  <div class="card"><p class="k">{{.Name}}</p><p class="v"><span class="dot {{if .OK}}ok{{else}}bad{{end}}"></span>{{.State}}</p>{{if .Detail}}<p class="d">{{.Detail}}</p>{{end}}</div>
+{{end}}
+</div>
+
+<section>
+  <div class="head"><h2>Firing alerts</h2><a href="/alerts">All alerts</a></div>
+  {{if .AlertsError}}<p class="err">{{.AlertsError}}</p>
+  {{else if not .Firing}}<p class="empty">Nothing is firing.</p>
+  {{else}}{{template "alert-table" .Firing}}{{end}}
+</section>
+
+<div class="split">
+<section>
+  <div class="head"><h2>Notices on the status page</h2><a href="/notices">All notices</a></div>
+  {{if not .Notices}}<p class="empty">No current or upcoming notices.</p>{{end}}
+  {{range .Notices}}{{template "notice" .}}{{end}}
+</section>
+<section>
+  <div class="head"><h2>Audit log</h2><a href="/audit">All entries</a></div>
+  {{if not .Audit}}<p class="empty">Nothing since Plumb started.</p>{{end}}
+  <ol class="log">{{range .Audit}}<li><span class="t">{{when .Time}}</span> <b>{{.Who}}</b> {{.What}} <span class="via">via {{.Via}}</span></li>{{end}}</ol>
+</section>
+</div>
+{{end}}
+{{end}}
+

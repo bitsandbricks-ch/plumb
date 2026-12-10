@@ -52,3 +52,35 @@ func TestWebhookTokenGeneratedWhenUnset(t *testing.T) {
 		t.Fatalf("a set token must be used as is: %+v", c)
 	}
 }
+
+func TestAdminSettings(t *testing.T) {
+	for k, v := range map[string]string{"PLUMB_DISCORD_TOKEN": "t", "PLUMB_GUILD_ID": "1", "PLUMB_ALERT_CHANNEL_ID": "2", "PLUMB_PLATFORM_ROLE_ID": "3"} {
+		t.Setenv(k, v)
+	}
+	c, err := FromEnv()
+	if err != nil || c.Admin.Enabled() {
+		t.Fatalf("admin panel must be off by default: %+v %v", c.Admin, err)
+	}
+
+	t.Setenv("PLUMB_OIDC_ISSUER", "https://auth.example.com/application/o/plumb/")
+	if _, err := FromEnv(); err == nil {
+		t.Fatal("partial admin settings must fail")
+	}
+	t.Setenv("PLUMB_OIDC_CLIENT_ID", "plumb")
+	t.Setenv("PLUMB_OIDC_CLIENT_SECRET", "s")
+	t.Setenv("PLUMB_ADMIN_VIEWER_GROUP", "platform-viewers")
+	t.Setenv("PLUMB_ADMIN_URL", "http://plumb.example.com")
+	if _, err := FromEnv(); err == nil {
+		t.Fatal("a plain http admin URL must fail")
+	}
+	t.Setenv("PLUMB_ADMIN_URL", "https://plumb.example.com/")
+	t.Setenv("PLUMB_ADMIN_OPERATOR_GROUP", "platform-viewers")
+	if _, err := FromEnv(); err == nil {
+		t.Fatal("same viewer and operator group must fail")
+	}
+	t.Setenv("PLUMB_ADMIN_OPERATOR_GROUP", "platform-operators, platform-admins")
+	c, err = FromEnv()
+	if err != nil || !c.Admin.Enabled() || c.Admin.Addr != ":8082" || c.Admin.URL != "https://plumb.example.com" || len(c.Admin.OperatorGroups) != 2 {
+		t.Fatalf("got %+v %v", c.Admin, err)
+	}
+}

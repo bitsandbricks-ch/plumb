@@ -73,8 +73,24 @@ type ActiveAlert struct {
 	Labels      map[string]string `json:"labels"`
 	Annotations map[string]string `json:"annotations"`
 	StartsAt    time.Time         `json:"startsAt"`
+	Fingerprint string            `json:"fingerprint"`
 	Status      struct {
-		State string `json:"state"`
+		State       string   `json:"state"` // active, suppressed or unprocessed
+		SilencedBy  []string `json:"silencedBy"`
+		InhibitedBy []string `json:"inhibitedBy"`
+	} `json:"status"`
+}
+
+// SilenceInfo is a silence as returned by GET /api/v2/silences.
+type SilenceInfo struct {
+	ID        string    `json:"id"`
+	Matchers  []Matcher `json:"matchers"`
+	StartsAt  time.Time `json:"startsAt"`
+	EndsAt    time.Time `json:"endsAt"`
+	CreatedBy string    `json:"createdBy"`
+	Comment   string    `json:"comment"`
+	Status    struct {
+		State string `json:"state"` // active, pending or expired
 	} `json:"status"`
 }
 
@@ -120,6 +136,28 @@ func (c *Client) ActiveAlerts(ctx context.Context) ([]ActiveAlert, error) {
 		return nil, err
 	}
 	var out []ActiveAlert
+	return out, c.do(req, &out)
+}
+
+// AllAlerts lists every alert Alertmanager knows, silenced and inhibited
+// ones included, for the admin panel.
+func (c *Client) AllAlerts(ctx context.Context) ([]ActiveAlert, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/api/v2/alerts", nil)
+	if err != nil {
+		return nil, err
+	}
+	var out []ActiveAlert
+	return out, c.do(req, &out)
+}
+
+// Silences lists all silences, expired ones included (Alertmanager keeps
+// those for a while).
+func (c *Client) Silences(ctx context.Context) ([]SilenceInfo, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.BaseURL+"/api/v2/silences", nil)
+	if err != nil {
+		return nil, err
+	}
+	var out []SilenceInfo
 	return out, c.do(req, &out)
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -52,7 +53,25 @@ type Config struct {
 	Discovery          bool   // list opted-in IngressRoutes
 	NoticeChannel      string // Discord channel for /notice; empty = alert channel
 	TimeZone           string
+
+	// Admin panel: its own listener, mesh-only, sign-in through OIDC. Off
+	// unless the OIDC settings are given.
+	Admin Admin
 }
+
+// Admin configures the admin panel.
+type Admin struct {
+	Addr           string // listener, never routed publicly
+	URL            string // the panel's own https URL, for the OIDC redirect
+	Issuer         string // OIDC issuer URL (authentik: .../application/o/<slug>/)
+	ClientID       string
+	ClientSecret   string
+	ViewerGroups   []string // IdP groups that may see the panel
+	OperatorGroups []string // IdP groups that may also use its buttons; empty = nobody
+}
+
+// Enabled reports whether the admin panel should start.
+func (a Admin) Enabled() bool { return a.Issuer != "" }
 
 // FromEnv loads the config. Secrets may be given directly or as *_FILE paths.
 func FromEnv() (Config, error) {
@@ -115,6 +134,9 @@ func FromEnv() (Config, error) {
 	if c.StatusServices, err = ParseServices(os.Getenv("PLUMB_STATUS_SERVICES")); err != nil {
 		return c, err
 	}
+	if c.Admin, err = adminFromEnv(); err != nil {
+		return c, err
+	}
 
 	var missing []string
 	for k, v := range map[string]string{
@@ -149,6 +171,65 @@ func ParseServices(s string) ([]Service, error) {
 		out = append(out, Service{Name: name, URL: url})
 	}
 	return out, nil
+}
+
+// adminFromEnv reads the admin panel settings. Partial settings are an
+// error, so a typo never leaves the panel half-configured.
+func adminFromEnv() (Admin, error) {
+	a := Admin{
+		Addr:           env("PLUMB_ADMIN_ADDR", ":8082"),
+		URL:            strings.TrimRight(os.Getenv("PLUMB_ADMIN_URL"), "/"),
+		Issuer:         os.Getenv("PLUMB_OIDC_ISSUER"),
+		ClientID:       os.Getenv("PLUMB_OIDC_CLIENT_ID"),
+		ViewerGroups:   splitList(os.Getenv("PLUMB_ADMIN_VIEWER_GROUP")),
+		OperatorGroups: splitList(os.Getenv("PLUMB_ADMIN_OPERATOR_GROUP")),
+	}
+	var err error
+	if a.ClientSecret, err = secret("PLUMB_OIDC_CLIENT_SECRET"); err != nil {
+		return a, err
+	}
+	if a.Issuer == "" && a.ClientID == "" && a.ClientSecret == "" && a.URL == "" {
+		return a, nil
+	}
+	var missing []string
+	for _, kv := range [][2]string{
+		{"PLUMB_OIDC_ISSUER", a.Issuer},
+		{"PLUMB_OIDC_CLIENT_ID", a.ClientID},
+		{"PLUMB_OIDC_CLIENT_SECRET", a.ClientSecret},
+		{"PLUMB_ADMIN_URL", a.URL},
+		{"PLUMB_ADMIN_VIEWER_GROUP", strings.Join(a.ViewerGroups, ",")},
+	} {
+		if kv[1] == "" {
+			missing = append(missing, kv[0])
+		}
+	}
+	if len(missing) > 0 {
+		return a, fmt.Errorf("admin panel: missing settings: %s", strings.Join(missing, ", "))
+	}
+	// The session cookie is Secure, so the panel only works over https.
+	if !strings.HasPrefix(a.URL, "https://") {
+		return a, fmt.Errorf("PLUMB_ADMIN_URL: want an https URL, got %q", a.URL)
+	}
+	if !strings.HasPrefix(a.Issuer, "https://") {
+		return a, fmt.Errorf("PLUMB_OIDC_ISSUER: want an https URL, got %q", a.Issuer)
+	}
+	for _, g := range a.OperatorGroups {
+		if slices.Contains(a.ViewerGroups, g) {
+			return a, fmt.Errorf("group %q is in both PLUMB_ADMIN_VIEWER_GROUP and PLUMB_ADMIN_OPERATOR_GROUP", g)
+		}
+	}
+	return a, nil
+}
+
+// splitList splits "a, b,c" into its non-empty parts.
+func splitList(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 func env(k, def string) string {

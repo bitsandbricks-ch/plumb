@@ -1,0 +1,9 @@
+{{define "content"}}
+<h1>Status page</h1>
+<p class="lead">The services the public status page lists, and why each is there. Change them in git: the setting or the IngressRoute label.</p>
+{{if not .Data}}<p class="empty">The status page lists no services.</p>{{else}}
+<div class="scroll"><table>
+<thead><tr><th>Service</th><th>Group</th><th>Checked at</th><th>From</th></tr></thead>
+<tbody>{{range .Data}}<tr><td><b>{{.Name}}</b></td><td>{{.Group}}</td><td class="mono">{{.URL}}</td><td>{{.Source}}</td></tr>{{end}}</tbody>
+</table></div>{{end}}
+{{end}}

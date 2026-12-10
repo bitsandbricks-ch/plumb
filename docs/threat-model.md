@@ -12,6 +12,10 @@ button, a listener, a route, a new API Plumb calls).
 | Discord | Posts and edits its own messages in the alert and notice channels | Alertmanager webhook, `/notice`, Resolve | Webhook token; guild and role check for commands and buttons; mentions limited to the Platform role; audited |
 | Public status page | Shows notices | `/notice`, Resolve, the git-managed `notices.yaml` | Only Plumb's own messages are read back, and only after it knows its own ID |
 
+The admin panel (`:8082`) changes nothing yet: it only reads. When it gains Ack and notices
+([decision 0001](decisions/0001-admin-panel.md)), each comes behind its own setting, off by
+default, needs the operator role, a CSRF token and a same-origin request, and gets a row here.
+
 Nothing else is written: no Kubernetes object, no database, no file.
 
 ## Ways in
@@ -22,15 +26,20 @@ Nothing else is written: no Kubernetes object, no database, no file.
 | `POST /webhook/alertmanager` on `:8080` | Cluster-internal only | Bearer token (`PLUMB_WEBHOOK_TOKEN`), compared in constant time | 1 MiB body, 15 s handling timeout |
 | `/healthz`, `/readyz`, `/metrics` on `:8080` | Cluster-internal only | None | No input |
 | Status page `/`, `/api/status.json`, `/assets/*` on `:8081` | Public | None (read-only) | No input; strict CSP (scripts only from `/assets`, no inline script); read and write timeouts |
+| Admin sign-in `GET /login`, `GET /auth/callback` on `:8082` (only when `PLUMB_OIDC_*` is set) | Mesh only, through the internal ingress | OIDC code flow with PKCE (S256); `state` checked against a short-lived `__Host-` cookie (login CSRF), single use, 10 minutes; ID token signature, issuer, audience, expiry and `nonce` checked; MFA enforced in authentik | 30 sign-in requests a minute in total; at most 500 sign-ins in progress and 500 sessions; 15 s exchange timeout |
+| Admin pages `GET /`, `/alerts`, `/silences`, `/notices`, `/services`, `/audit` on `:8082` | Mesh only | Session cookie (`__Host-`, Secure, HttpOnly, SameSite=Strict, 8 h, in memory); the role (viewer or operator, from authentik groups) is checked on every request | No input; CSP `default-src 'none'`, no scripts at all; `no-store`; read and write timeouts |
+| Admin `POST /logout` on `:8082` | Mesh only | Session, plus a per-session CSRF token and a same-origin `Origin` or `Referer` | Form body only |
+| Admin `GET /assets/*` on `:8082` | Mesh only | None (a stylesheet and the icon) | No input |
 
 ## What Plumb reads, with which rights
 
 | System | Right | Credential |
 | --- | --- | --- |
 | VictoriaMetrics | PromQL queries | None (cluster-internal) |
-| Alertmanager | Read alerts, create silences | None (cluster-internal) |
+| Alertmanager | Read alerts and silences, create silences | None (cluster-internal) |
 | Kubernetes API (optional discovery) | get and list on Traefik IngressRoutes | Pod service account |
 | Discord | Bot scope in one server | `PLUMB_DISCORD_TOKEN` or `_FILE` |
+| authentik (admin panel) | OIDC discovery, keys, token endpoint; scopes `openid profile` | `PLUMB_OIDC_CLIENT_SECRET` or `_FILE` |
 
 ## Secrets
 
@@ -38,15 +47,25 @@ Nothing else is written: no Kubernetes object, no database, no file.
 | --- | --- | --- | --- |
 | Discord bot token | Cluster secret, mounted as a file | Mike | Reset in the Discord developer portal, update the secret, restart |
 | Webhook token | Cluster secret, shared with Alertmanager | Mike | New random value in both places, restart both |
+| OIDC client secret (admin panel) | Cluster secret, mounted as a file; authentik | Mike | Regenerate in the authentik provider, update the secret, restart |
 
-Neither is logged or shown in any response.
+None is logged or shown in any response. Session IDs and sign-in values (`state`, `nonce`, the
+PKCE verifier) live only in memory and are never logged.
 
 ## Known gaps
 
 - Until #9 merges, an empty webhook token lets anyone who can reach `:8080` post alerts. After
   it, Plumb makes a random token when none is set, so the webhook stays closed.
-- One Discord role covers both reading (`/status`) and writing (Ack, `/notice`). The handbook's
-  `viewer` and `operator` split is not modelled yet.
+- One Discord role covers both reading (`/status`) and writing (Ack, `/notice`). The admin panel
+  models the handbook's `viewer` and `operator` split; Discord does not yet.
+- Two doors to the same writes once the panel gains buttons: the Discord Platform role and the
+  authentik operator group. Plumb can't check that the same people hold both; keep them in step.
+- Admin sessions are not revoked when someone leaves the authentik group; they end on sign-out,
+  after 8 hours, or when Plumb restarts. Restart Plumb to end every session at once.
+- The admin panel trusts the network to keep `:8082` mesh-only. The cluster needs a
+  NetworkPolicy that lets only the internal ingress reach it.
+- Which algorithm signs the ID token is authentik's choice (its signing key); Plumb accepts what
+  the issuer advertises. Prefer an ES384 (P-384) key there.
 - The public page shows only service names, up or down per day, outage times and notice titles. Cluster health shows as percentages only (nodes ready, pods running, CPU, memory), never counts, and `PLUMB_STATUS_CLUSTER_STATS=false` turns it off; alert counts are never public.
 - Anyone who can reach `:8080` can read `/metrics`; it holds only per-service up or down values.
 - Audit lines go to the container log; how long they are kept depends on the cluster's log

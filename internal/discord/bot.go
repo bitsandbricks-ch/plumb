@@ -65,7 +65,8 @@ type Bot struct {
 	msgs   map[string]string // Alertmanager groupKey -> Discord message ID
 	selfID string            // the bot's own user ID, from Ready
 
-	ready atomic.Bool
+	ready       atomic.Bool
+	lastWebhook atomic.Int64 // unix seconds of the last Alertmanager webhook
 
 	// OnNotice is called after a notice was posted or resolved.
 	OnNotice func()
@@ -115,8 +116,18 @@ func (b *Bot) Attach(s *discordgo.Session) {
 // Ready reports whether the gateway connection is up.
 func (b *Bot) Ready() bool { return b.ready.Load() }
 
+// LastWebhook is when Alertmanager last sent a notification (zero if never
+// since start), for the admin panel.
+func (b *Bot) LastWebhook() time.Time {
+	if s := b.lastWebhook.Load(); s != 0 {
+		return time.Unix(s, 0)
+	}
+	return time.Time{}
+}
+
 // HandleAlerts posts or updates the message for one Alertmanager group.
 func (b *Bot) HandleAlerts(ctx context.Context, w alertmanager.Webhook) error {
+	b.lastWebhook.Store(b.now().Unix())
 	embed := AlertEmbed(w)
 	components := AckButtons()
 	if w.Status == "resolved" {

@@ -1,0 +1,1 @@
+An optional admin panel on its own mesh-only port (`PLUMB_ADMIN_ADDR`, default `:8082`), behind OIDC sign-in with authentik: bot health, alerts, Plumb's silences, notices, status page services and the audit log. Read-only; off unless `PLUMB_OIDC_ISSUER` and its settings are given.
