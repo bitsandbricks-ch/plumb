@@ -51,11 +51,30 @@
       });
     }
 
+    function setView(v) {
+      main.classList.toggle("list", v === "list");
+      document.querySelectorAll("[data-view]").forEach(function (b) {
+        b.setAttribute("aria-pressed", String(b.getAttribute("data-view") === v));
+      });
+    }
+    var views = document.querySelector("[data-view-switch]");
+    if (views) {
+      views.hidden = false;
+      setView(store.get("plumb-view") || "cards");
+      views.addEventListener("click", function (e) {
+        e.preventDefault();
+        var v = e.target.getAttribute("data-view");
+        if (!v) return;
+        store.set("plumb-view", v);
+        setView(v);
+      });
+    }
+
     // Day detail: one open at a time per row; arrow keys move along the bars.
     document.querySelectorAll(".bars").forEach(function (bars) {
       var buttons = bars.querySelectorAll("button");
       if (buttons.length) buttons[buttons.length - 1].tabIndex = 0;
-      var detail = bars.closest(".row").querySelector(".day");
+      var detail = bars.closest(".card").querySelector(".day");
       function show(b) {
         var open = b.getAttribute("aria-expanded") === "true";
         buttons.forEach(function (x) { x.setAttribute("aria-expanded", "false"); });
@@ -87,7 +106,7 @@
     // Refresh every minute while the tab is visible and nothing is open.
     setInterval(function () {
       if (document.visibilityState !== "visible") return;
-      if (document.querySelector('.bars [aria-expanded="true"]')) return;
+      if (document.querySelector('.bars [aria-expanded="true"], details.updates[open]')) return;
       location.reload();
     }, 60000);
   });

@@ -1,0 +1,1 @@
+The status page pins services with a problem under "Needs attention", shows a 30-day sparkline per group, has a cards/list switch, and a "Get updates" menu with a new Atom feed of notices (`/feed.xml`) and an optional Discord link (`PLUMB_STATUS_DISCORD_URL`).

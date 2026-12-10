@@ -72,7 +72,7 @@ func run(log *slog.Logger) error {
 			static = append(static, statuspage.Target{Name: s.Name, URL: s.URL, Group: "Apps", Order: i})
 		}
 		opt := statuspage.Options{
-			Title: cfg.StatusTitle, Host: cfg.StatusHost, HomeURL: cfg.StatusHomeURL, Slow: cfg.StatusSlow, Location: loc,
+			Title: cfg.StatusTitle, Host: cfg.StatusHost, HomeURL: cfg.StatusHomeURL, DiscordURL: cfg.StatusDiscordURL, Slow: cfg.StatusSlow, Location: loc,
 			NoticesFile: cfg.NoticesFile, NoticeFeed: bot.Notices, History: metrics, Log: log,
 		}
 		if cfg.Discovery {
@@ -85,6 +85,10 @@ func run(log *slog.Logger) error {
 		checker = statuspage.NewChecker(static, opt)
 		cluster := statuspage.Cluster{Q: metrics, AM: am}
 		checker.AddComponent(statuspage.Component{Name: "Kubernetes cluster", Check: cluster.Check})
+		checker.AddComponent(statuspage.Component{Name: "Kubernetes control plane", Check: cluster.ControlPlane})
+		for _, w := range cfg.StatusPlatform {
+			checker.AddComponent(statuspage.Component{Name: w.Name, Check: cluster.Workload(w.Namespace, w.Pattern)})
+		}
 		checker.AddComponent(statuspage.Component{Name: "Discord bot", Check: func(context.Context) statuspage.State {
 			if bot.Ready() {
 				return statuspage.Up
