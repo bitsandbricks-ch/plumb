@@ -104,9 +104,14 @@ type fixture struct {
 	h      http.Handler
 	ring   *audit.Ring
 	auth   *Auth
+	// silences the panel created (Ack)
+	created []alertmanager.Silence
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t *testing.T) *fixture { return newFixtureWith(t, false) }
+
+func newFixtureWith(t *testing.T, ack bool) *fixture {
+	f := &fixture{t: t}
 	iss := newFakeIssuer(t)
 	ring := audit.NewRing(50)
 	log := slog.New(audit.NewHandler(slog.NewJSONHandler(io.Discard, nil), ring))
@@ -118,8 +123,8 @@ func newFixture(t *testing.T) *fixture {
 	now := time.Now()
 	src := Sources{
 		Alerts: func(context.Context) ([]alertmanager.ActiveAlert, error) {
-			a := alertmanager.ActiveAlert{Labels: map[string]string{"alertname": "AppSlowResponses", "severity": "warning", "namespace": "app-demo"}, StartsAt: now.Add(-19 * time.Minute)}
-			b := alertmanager.ActiveAlert{Labels: map[string]string{"alertname": "CertificateExpiresSoon", "severity": "info"}, StartsAt: now.Add(-48 * time.Hour)}
+			a := alertmanager.ActiveAlert{Fingerprint: "fp-slow", Labels: map[string]string{"alertname": "AppSlowResponses", "severity": "warning", "namespace": "app-demo"}, StartsAt: now.Add(-19 * time.Minute)}
+			b := alertmanager.ActiveAlert{Fingerprint: "fp-cert", Labels: map[string]string{"alertname": "CertificateExpiresSoon", "severity": "info"}, StartsAt: now.Add(-48 * time.Hour)}
 			b.Status.SilencedBy = []string{"s1"}
 			return []alertmanager.ActiveAlert{b, a}, nil
 		},
@@ -143,9 +148,14 @@ func newFixture(t *testing.T) *fixture {
 		LastWebhook:  func() time.Time { return now.Add(-4 * time.Minute) },
 		MetricsPing:  func(context.Context) error { return errors.New("connection refused") },
 		Audit:        ring.Entries,
+		CreateSilence: func(_ context.Context, sil alertmanager.Silence) (string, error) {
+			f.created = append(f.created, sil)
+			return "new-silence", nil
+		},
 	}
-	s := New(auth, src, Options{URL: "https://plumb.example.com", StatusURL: "https://status.example.com/", Log: log})
-	return &fixture{t: t, issuer: iss, h: s.Handler(), ring: ring, auth: auth}
+	s := New(auth, src, Options{URL: "https://plumb.example.com", StatusURL: "https://status.example.com/", Log: log, Ack: ack})
+	f.issuer, f.h, f.ring, f.auth = iss, s.Handler(), ring, auth
+	return f
 }
 
 func (f *fixture) do(method, target string, cookies []*http.Cookie, body url.Values, hdr map[string]string) *httptest.ResponseRecorder {
@@ -307,12 +317,10 @@ func TestLogout(t *testing.T) {
 	f := newFixture(t)
 	sess, _ := f.signIn()
 	page := f.do("GET", "/", []*http.Cookie{sess}, nil, nil).Body.String()
-	i := strings.Index(page, `name="csrf" value="`)
-	if i < 0 {
+	token := csrfFrom(page)
+	if token == "" {
 		t.Fatal("no CSRF token on the page")
 	}
-	token := page[i+len(`name="csrf" value="`):]
-	token = token[:strings.Index(token, `"`)]
 
 	origin := map[string]string{"Origin": "https://plumb.example.com"}
 	if w := f.do("POST", "/logout", []*http.Cookie{sess}, url.Values{"csrf": {"wrong"}}, origin); w.Code != http.StatusForbidden {
@@ -358,4 +366,13 @@ func TestIssuerDownAtStart(t *testing.T) {
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("got %d", w.Code)
 	}
+}
+
+func csrfFrom(page string) string {
+	i := strings.Index(page, `name="csrf" value="`)
+	if i < 0 {
+		return ""
+	}
+	token := page[i+len(`name="csrf" value="`):]
+	return token[:strings.Index(token, `"`)]
 }

@@ -11,7 +11,7 @@
   <div class="head"><h2>Firing alerts</h2><a href="/alerts">All alerts</a></div>
   {{if .AlertsError}}<p class="err">{{.AlertsError}}</p>
   {{else if not .Firing}}<p class="empty">Nothing is firing.</p>
-  {{else}}{{template "alert-table" .Firing}}{{end}}
+  {{else}}{{template "alert-table" (table .Firing $)}}{{end}}
 </section>
 
 <div class="split">

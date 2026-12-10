@@ -1,13 +1,17 @@
 {{define "alert-table"}}
 <div class="scroll"><table>
-<thead><tr><th>Severity</th><th>Alert</th><th>Where</th><th>Since</th><th>State</th></tr></thead>
+<thead><tr><th>Severity</th><th>Alert</th><th>Where</th><th>Since</th><th>State</th>{{if .CanAck}}<th>Ack</th>{{end}}</tr></thead>
 <tbody>
-{{range .}}<tr>
+{{$t := .}}{{range .Rows}}<tr>
 <td><span class="sev {{.Severity}}">{{.Severity}}</span></td>
 <td><b>{{.Name}}</b>{{if .Summary}}<p class="sub">{{.Summary}}</p>{{end}}</td>
 <td class="mono">{{.Where}}</td>
 <td class="mono">{{ago .Since}}</td>
 <td class="mono">{{.State}}{{if .Note}} {{.Note}}{{end}}</td>
+{{if $t.CanAck}}<td class="ack">{{if eq .State "firing"}}<form method="post" action="/alerts/ack" class="ack-group" aria-label="Ack {{.Name}}">
+<input type="hidden" name="csrf" value="{{$t.CSRF}}"><input type="hidden" name="alert" value="{{.Fingerprint}}">
+{{range $t.Durations}}<button type="submit" name="duration" value="{{.}}">{{.}}</button>{{end}}
+</form>{{end}}</td>{{end}}
 </tr>{{end}}
 </tbody></table></div>
 {{end}}

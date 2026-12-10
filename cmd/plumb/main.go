@@ -173,6 +173,8 @@ func adminPanel(cfg config.Config, bot *discord.Bot, am *alertmanager.Client, me
 			return err
 		},
 		Audit: auditLog.Entries,
+		// Only reached when PLUMB_ADMIN_ACK is on, and only by operators.
+		CreateSilence: am.CreateSilence,
 	}
 	if cfg.NoticesFile != "" {
 		src.FileNotices = func() ([]statuspage.Notice, error) { return statuspage.LoadNotices(cfg.NoticesFile) }
@@ -195,5 +197,5 @@ func adminPanel(cfg config.Config, bot *discord.Bot, am *alertmanager.Client, me
 		}
 	}
 	loc, _ := time.LoadLocation(cfg.TimeZone)
-	return admin.New(auth, src, admin.Options{URL: cfg.Admin.URL, StatusURL: cfg.StatusURL(), Location: loc, Log: log}).Handler()
+	return admin.New(auth, src, admin.Options{URL: cfg.Admin.URL, StatusURL: cfg.StatusURL(), Location: loc, Log: log, Ack: cfg.Admin.Ack}).Handler()
 }

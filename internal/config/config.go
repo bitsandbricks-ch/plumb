@@ -71,6 +71,7 @@ type Admin struct {
 	ClientSecret   string
 	ViewerGroups   []string // IdP groups that may see the panel
 	OperatorGroups []string // IdP groups that may also use its buttons; empty = nobody
+	Ack            bool     // operators may Ack alerts in the panel (a write, off by default)
 }
 
 // Enabled reports whether the admin panel should start.
@@ -198,7 +199,13 @@ func adminFromEnv() (Admin, error) {
 	if a.ClientSecret, err = secret("PLUMB_OIDC_CLIENT_SECRET"); err != nil {
 		return a, err
 	}
+	if a.Ack, err = strconv.ParseBool(env("PLUMB_ADMIN_ACK", "false")); err != nil {
+		return a, fmt.Errorf("PLUMB_ADMIN_ACK: %w", err)
+	}
 	if a.Issuer == "" && a.ClientID == "" && a.ClientSecret == "" && a.URL == "" {
+		if a.Ack {
+			return a, fmt.Errorf("PLUMB_ADMIN_ACK is on but the admin panel is off (no PLUMB_OIDC_ISSUER)")
+		}
 		return a, nil
 	}
 	var missing []string
@@ -222,6 +229,9 @@ func adminFromEnv() (Admin, error) {
 	}
 	if !strings.HasPrefix(a.Issuer, "https://") {
 		return a, fmt.Errorf("PLUMB_OIDC_ISSUER: want an https URL, got %q", a.Issuer)
+	}
+	if a.Ack && len(a.OperatorGroups) == 0 {
+		return a, fmt.Errorf("PLUMB_ADMIN_ACK needs PLUMB_ADMIN_OPERATOR_GROUP: only operators may Ack")
 	}
 	for _, g := range a.OperatorGroups {
 		if slices.Contains(a.ViewerGroups, g) {

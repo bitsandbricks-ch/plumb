@@ -83,6 +83,17 @@ func TestAdminSettings(t *testing.T) {
 	if err != nil || !c.Admin.Enabled() || c.Admin.Addr != ":8082" || c.Admin.URL != "https://plumb.example.com" || len(c.Admin.OperatorGroups) != 2 {
 		t.Fatalf("got %+v %v", c.Admin, err)
 	}
+	if c.Admin.Ack {
+		t.Fatal("Ack in the panel must be off by default")
+	}
+	t.Setenv("PLUMB_ADMIN_ACK", "true")
+	if c, err = FromEnv(); err != nil || !c.Admin.Ack {
+		t.Fatalf("PLUMB_ADMIN_ACK=true: %+v %v", c.Admin, err)
+	}
+	t.Setenv("PLUMB_ADMIN_OPERATOR_GROUP", "")
+	if _, err := FromEnv(); err == nil {
+		t.Fatal("Ack without an operator group must fail")
+	}
 }
 
 func TestParsePlatform(t *testing.T) {
