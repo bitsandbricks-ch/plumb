@@ -54,7 +54,7 @@ func TestProbesAndPage(t *testing.T) {
 	if len(p.Groups) != 2 || p.Groups[0].Name != "Apps" || p.Groups[1].Name != "Platform" {
 		t.Fatalf("groups %+v", p.Groups)
 	}
-	if p.Overall != Down || p.Headline != "Some systems are down" {
+	if p.Overall != Down || p.Headline != "Floorbit is down" || p.Summary != "4 of 6 services operational · 1 down · 1 degraded" {
 		t.Fatalf("overall %s", p.Overall)
 	}
 	// Today's bar falls back to the live state before VictoriaMetrics has data.
@@ -65,7 +65,14 @@ func TestProbesAndPage(t *testing.T) {
 	rec := httptest.NewRecorder()
 	c.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
 	body := rec.Body.String()
-	for _, w := range []string{"Some systems are down", "Pods running", "No incidents in the last 14 days", "status.example", "Discord bot"} {
+	// Problems come first; a group with a problem stays open.
+	if r := p.Groups[0].Rows; r[0].Name != "Floorbit" || r[1].Name != "Hubra" || !p.Groups[0].Open || p.Groups[1].Summary != "all 1 operational" {
+		t.Fatalf("rows %s %s, groups %+v", r[0].Name, r[1].Name, p.Groups[1].Summary)
+	}
+	if p.Groups[1].Open {
+		t.Fatal("an all-operational second group should start folded")
+	}
+	for _, w := range []string{"Floorbit is down", "Pods running", "/assets/page.js", "No incidents in the last 14 days", "status.example", "Discord bot"} {
 		if !strings.Contains(body, w) {
 			t.Errorf("page lacks %q", w)
 		}
@@ -73,11 +80,11 @@ func TestProbesAndPage(t *testing.T) {
 	if strings.Contains(body, "<b>New</b>") || strings.Contains(body, ok.URL) {
 		t.Fatal("names must be escaped and URLs never shown")
 	}
-	if !strings.Contains(rec.Header().Get("Content-Security-Policy"), "default-src 'none'") {
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") || !strings.Contains(csp, "script-src 'self';") || strings.Contains(csp, "unsafe-eval") {
 		t.Fatal("missing CSP")
 	}
 
-	for path, code := range map[string]int{"/webhook/alertmanager": 404, "/healthz": 404, "/metrics": 404, "/assets/favicon.svg": 200, "/assets/../page.html": 404} {
+	for path, code := range map[string]int{"/webhook/alertmanager": 404, "/healthz": 404, "/metrics": 404, "/assets/favicon.svg": 200, "/assets/page.js": 200, "/assets/../page.html": 404} {
 		rec = httptest.NewRecorder()
 		c.Handler().ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
 		if rec.Code != code && !(code == 404 && rec.Code/100 == 3) {
@@ -268,7 +275,10 @@ func TestCluster(t *testing.T) {
 	for _, s := range st {
 		got[s.Label] = s
 	}
-	if got["Nodes ready"].Value != "5 / 5" || got["CPU in use"].Value != "23%" || got["Memory in use"].State != Degraded || got["Active alerts"].Value != "none" {
+	if got["Nodes ready"].Value != "5 / 5" || got["CPU in use"].Value != "23%" || got["Memory in use"].State != Degraded {
+		t.Fatalf("%+v", st)
+	}
+	if _, ok := got["Active alerts"]; ok {
 		t.Fatalf("%+v", st)
 	}
 	c.AM = fakeAlerts{{Labels: map[string]string{"alertname": "X", "severity": "critical"}}}
@@ -294,5 +304,64 @@ func TestFooterHomeLink(t *testing.T) {
 	}
 	if body := render(""); strings.Contains(body, "home.example.com") || strings.Contains(body, "platform bot ·") {
 		t.Fatal("no home URL must mean no link")
+	}
+}
+
+func TestHeadline(t *testing.T) {
+	for _, c := range []struct {
+		s              State
+		down, degraded []string
+		want           string
+	}{
+		{Up, nil, nil, "All systems operational"},
+		{Degraded, nil, []string{"Hubra"}, "Hubra is degraded"},
+		{Degraded, nil, nil, "Some systems are degraded"},
+		{Down, []string{"A", "B"}, []string{"C"}, "A and B are down"},
+		{Down, []string{"A", "B", "C"}, nil, "3 services are down"},
+		{Maintenance, nil, nil, "Maintenance in progress"},
+	} {
+		if got := headline(c.s, c.down, c.degraded); got != c.want {
+			t.Errorf("%s %v %v: got %q want %q", c.s, c.down, c.degraded, got, c.want)
+		}
+	}
+	now := time.Date(2026, 12, 10, 7, 0, 0, 0, zurich)
+	for d, want := range map[time.Duration]string{-time.Minute: "", 39*time.Minute + time.Second: "in 40 min", 15 * time.Hour: "in 15 h", 72 * time.Hour: "in 3 days"} {
+		if got := until(now, now.Add(d)); got != want {
+			t.Errorf("until %s: got %q want %q", d, got, want)
+		}
+	}
+}
+
+func TestDayNotesAndNoStats(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, zurich)
+	day := time.Date(2026, 12, 8, 0, 0, 0, 0, zurich)
+	c := NewChecker([]Target{{Name: "Hubra", Group: "Apps"}}, Options{Title: "T", Location: zurich, Log: quiet()})
+	c.now = func() time.Time { return now }
+	c.history.Incidents = []Incident{
+		{Service: "Hubra", Kind: Degraded, Start: day.Add(6*time.Hour + 40*time.Minute), End: day.Add(6*time.Hour + 56*time.Minute)},
+		{Service: "Seatbit", Kind: Down, Start: day.Add(time.Hour), End: day.Add(2 * time.Hour)},
+	}
+	c.notices = []Notice{
+		{Title: "Hubra pages load slowly", Kind: "incident", Services: []string{"Hubra"}, Start: day.Add(6 * time.Hour), End: day.Add(7 * time.Hour)},
+		{Title: "Later", Kind: "maintenance", Services: []string{"Hubra"}, Start: now.Add(time.Hour)},
+	}
+	got := c.dayNotes("Hubra", day, now)
+	if len(got) != 2 || got[0] != "Degraded 06:40 – 06:56 (16 min)" || got[1] != "Incident: Hubra pages load slowly" {
+		t.Fatalf("notes %q", got)
+	}
+	if n := c.dayNotes("Hubra", day.AddDate(0, 0, 1), now); len(n) != 0 {
+		t.Fatalf("next day %q", n)
+	}
+
+	// Without PLUMB_STATUS_CLUSTER_STATS there is no cluster block at all.
+	rec := httptest.NewRecorder()
+	c.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/api/status.json", nil))
+	if strings.Contains(rec.Body.String(), `"cluster"`) {
+		t.Fatalf("json shows cluster numbers: %s", rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	c.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	if strings.Contains(rec.Body.String(), "Platform right now") {
+		t.Fatal("page shows cluster numbers")
 	}
 }

@@ -7,10 +7,6 @@ This repo follows the [BitsAndBricks handbook](https://github.com/bitsandbricks-
 profile **service** (see `.mason.toml`). Read its core chapters and the blocks this profile
 lists. The rules below are only what is specific to this repo.
 
-TODO: the `service` profile is proposed in [handbook PR #6](https://github.com/bitsandbricks-ch/handbook/pull/6) (a headless service or bot shipped
-to the cluster) and not merged yet. Until it is, follow core, [local agents](https://github.com/bitsandbricks-ch/handbook/blob/main/blocks/local-agents.md)
-where it names Plumb, and [Kubernetes](https://github.com/bitsandbricks-ch/handbook/blob/main/blocks/kubernetes.md).
-
 ## What this is
 
 Plumb is the BitsAndBricks platform bot: a single Go binary that posts cluster alerts from
