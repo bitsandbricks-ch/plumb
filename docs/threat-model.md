@@ -21,7 +21,7 @@ Nothing else is written: no Kubernetes object, no database, no file.
 | Discord gateway (slash commands, buttons) | Discord, outbound connection only | Discord signs and delivers interactions; Plumb checks guild ID and Platform role on every one (`Bot.allowed`) | Discord limits option sizes; `/notice` title 100 and details 1000 characters, duration at most 14 days |
 | `POST /webhook/alertmanager` on `:8080` | Cluster-internal only | Bearer token (`PLUMB_WEBHOOK_TOKEN`), compared in constant time | 1 MiB body, 15 s handling timeout |
 | `/healthz`, `/readyz`, `/metrics` on `:8080` | Cluster-internal only | None | No input |
-| Status page `/`, `/api/status.json`, `/assets/*` on `:8081` | Public | None (read-only) | No input; strict CSP; read and write timeouts |
+| Status page `/`, `/api/status.json`, `/assets/*` on `:8081` | Public | None (read-only) | No input; strict CSP (scripts only from `/assets`, no inline script); read and write timeouts |
 
 ## What Plumb reads, with which rights
 
@@ -47,6 +47,7 @@ Neither is logged or shown in any response.
   it, Plumb makes a random token when none is set, so the webhook stays closed.
 - One Discord role covers both reading (`/status`) and writing (Ack, `/notice`). The handbook's
   `viewer` and `operator` split is not modelled yet.
+- The public page shows only service names, up or down per day, outage times and notice titles. Node, pod, CPU and memory numbers are off unless `PLUMB_STATUS_CLUSTER_STATS` is set; alert counts are never public.
 - Anyone who can reach `:8080` can read `/metrics`; it holds only per-service up or down values.
 - Audit lines go to the container log; how long they are kept depends on the cluster's log
   retention.

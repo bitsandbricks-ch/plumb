@@ -40,17 +40,18 @@ type Config struct {
 	WebhookTokenGenerated bool
 
 	// Public listener: only the status page.
-	StatusAddr     string
-	StatusTitle    string
-	StatusServices []Service
-	StatusInterval time.Duration
-	StatusSlow     time.Duration
-	StatusHost     string // shown in the page's title bar
-	StatusHomeURL  string // optional footer link
-	NoticesFile    string // git-managed notices (ConfigMap), optional
-	Discovery      bool   // list opted-in IngressRoutes
-	NoticeChannel  string // Discord channel for /notice; empty = alert channel
-	TimeZone       string
+	StatusAddr         string
+	StatusTitle        string
+	StatusServices     []Service
+	StatusInterval     time.Duration
+	StatusSlow         time.Duration
+	StatusHost         string // shown in the page's title bar
+	StatusHomeURL      string // optional footer link
+	StatusClusterStats bool   // public node, pod, CPU and memory numbers
+	NoticesFile        string // git-managed notices (ConfigMap), optional
+	Discovery          bool   // list opted-in IngressRoutes
+	NoticeChannel      string // Discord channel for /notice; empty = alert channel
+	TimeZone           string
 }
 
 // FromEnv loads the config. Secrets may be given directly or as *_FILE paths.
@@ -95,6 +96,9 @@ func FromEnv() (Config, error) {
 	}
 	if c.StatusSlow, err = time.ParseDuration(env("PLUMB_STATUS_SLOW", "2s")); err != nil {
 		return c, fmt.Errorf("PLUMB_STATUS_SLOW: %w", err)
+	}
+	if c.StatusClusterStats, err = strconv.ParseBool(env("PLUMB_STATUS_CLUSTER_STATS", "false")); err != nil {
+		return c, fmt.Errorf("PLUMB_STATUS_CLUSTER_STATS: %w", err)
 	}
 	if c.Discovery, err = strconv.ParseBool(env("PLUMB_STATUS_DISCOVERY", "false")); err != nil {
 		return c, fmt.Errorf("PLUMB_STATUS_DISCOVERY: %w", err)

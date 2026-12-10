@@ -91,7 +91,9 @@ func run(log *slog.Logger) error {
 			}
 			return statuspage.Down
 		}})
-		checker.SetStats(cluster.Stats)
+		if cfg.StatusClusterStats {
+			checker.SetStats(cluster.Stats)
+		}
 		bot.OnNotice = func() {
 			// Discord needs a moment before the new message shows in history.
 			time.Sleep(2 * time.Second)

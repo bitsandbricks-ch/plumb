@@ -11,14 +11,16 @@ import (
 	"net/url"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
 // Bar is one day of history.
 type Bar struct {
-	Date         string  `json:"date"`
-	State        State   `json:"state"`
-	Availability float64 `json:"availability"` // 0..1, -1 = no data
+	Date         string   `json:"date"`
+	State        State    `json:"state"`
+	Availability float64  `json:"availability"` // 0..1, -1 = no data
+	Notes        []string `json:"-"`            // what happened that day, for the day detail
 }
 
 // Row is one service or component.
@@ -29,10 +31,13 @@ type Row struct {
 	Bars     []Bar   `json:"bars"`
 }
 
-// Group is a titled list of rows ("Apps", "Platform").
+// Group is a titled list of rows ("Apps", "Platform"). Rows with a
+// problem come first.
 type Group struct {
-	Name string `json:"name"`
-	Rows []Row  `json:"rows"`
+	Name    string `json:"name"`
+	Rows    []Row  `json:"rows"`
+	Summary string `json:"-"` // "all 5 operational", "4 of 5 operational"
+	Open    bool   `json:"-"` // folded on the page when false
 }
 
 // NoticeView is a notice ready to show.
@@ -43,6 +48,7 @@ type NoticeView struct {
 	When       string   `json:"when"`
 	Services   []string `json:"services,omitempty"`
 	InProgress bool     `json:"in_progress"`
+	Starts     string   `json:"-"` // "in 15 h" for planned maintenance
 }
 
 // PastItem is one entry under "Past incidents".
@@ -68,9 +74,10 @@ type Page struct {
 	HomeName  string       `json:"-"`
 	Overall   State        `json:"overall"`
 	Headline  string       `json:"headline"`
+	Summary   string       `json:"-"`
 	Active    []NoticeView `json:"notices"`
 	Groups    []Group      `json:"groups"`
-	Stats     []Stat       `json:"cluster"`
+	Stats     []Stat       `json:"cluster,omitempty"`
 	Past      []PastDay    `json:"past_incidents"`
 	Updated   string       `json:"-"`
 	UpdatedAt time.Time    `json:"updated_at"`
@@ -126,13 +133,40 @@ func (c *Checker) row(name string, now time.Time) Row {
 			sum += a
 			cnt++
 		}
-		r.Bars = append(r.Bars, Bar{Date: d.Format("Mon 2 Jan"), State: st, Availability: a})
+		r.Bars = append(r.Bars, Bar{Date: d.Format("Mon 2 Jan"), State: st, Availability: a, Notes: c.dayNotes(name, d, now)})
 	}
 	if cnt > 0 {
 		r.Uptime90 = sum / float64(cnt) * 100
 	}
 	return r
 }
+
+// dayNotes lists what happened to one service on one day: detected
+// outages and the notices that cover it. Times and titles only.
+func (c *Checker) dayNotes(name string, day, now time.Time) []string {
+	loc := c.opt.Location
+	end := day.AddDate(0, 0, 1)
+	var out []string
+	for _, inc := range c.history.Incidents {
+		if inc.Service != name || !inc.Start.Before(end) || !day.Before(inc.End) {
+			continue
+		}
+		what := "Down"
+		if inc.Kind == Degraded {
+			what = "Degraded"
+		}
+		out = append(out, what+" "+span(inc.Start, inc.End, day, loc))
+	}
+	for _, n := range c.notices {
+		if n.Kind == "info" || !n.covers(name) || !n.overlaps(day, end) || n.Start.After(now) {
+			continue
+		}
+		out = append(out, kindLabels[n.Kind]+": "+n.Title)
+	}
+	return out
+}
+
+var kindLabels = map[string]string{"maintenance": "Maintenance", "incident": "Incident", "info": "Notice", "detected": "Detected"}
 
 // Snapshot builds the page data.
 func (c *Checker) Snapshot() Page {
@@ -163,13 +197,42 @@ func (c *Checker) Snapshot() Page {
 		}
 		groups = append(groups, g)
 	}
-	p.Groups = groups
-
-	for _, g := range groups {
+	var total, ok int
+	var down, degraded []string
+	for i := range groups {
+		g := &groups[i]
+		sort.SliceStable(g.Rows, func(a, b int) bool { return rank(g.Rows[a].State) > rank(g.Rows[b].State) })
+		up := 0
 		for _, r := range g.Rows {
 			if rank(r.State) > rank(p.Overall) {
 				p.Overall = r.State
 			}
+			switch r.State {
+			case Up:
+				up++
+			case Down:
+				down = append(down, r.Name)
+			case Degraded:
+				degraded = append(degraded, r.Name)
+			}
+		}
+		total += len(g.Rows)
+		ok += up
+		g.Summary = fmt.Sprintf("%d of %d operational", up, len(g.Rows))
+		if up == len(g.Rows) {
+			g.Summary = fmt.Sprintf("all %d operational", up)
+		}
+		// The first group always shows; the others fold away while all is well.
+		g.Open = i == 0 || up < len(g.Rows)
+	}
+	p.Groups = groups
+	if total > 0 {
+		p.Summary = fmt.Sprintf("%d of %d services operational", ok, total)
+		if n := len(down); n > 0 {
+			p.Summary += fmt.Sprintf(" · %d down", n)
+		}
+		if n := len(degraded); n > 0 {
+			p.Summary += fmt.Sprintf(" · %d degraded", n)
 		}
 	}
 
@@ -187,26 +250,54 @@ func (c *Checker) Snapshot() Page {
 		}
 		p.Active = append(p.Active, NoticeView{
 			Title: n.Title, Kind: n.Kind, Body: n.Body, Services: n.Services,
-			When: span(n.Start, n.End, now, loc), InProgress: n.inProgress(now),
+			When: span(n.Start, n.End, now, loc), InProgress: n.inProgress(now), Starts: until(now, n.Start),
 		})
 	}
-	p.Headline = headline(p.Overall)
+	p.Headline = headline(p.Overall, down, degraded)
 	p.Past = c.past(now)
 	return p
 }
 
-func headline(s State) string {
+// headline says what is wrong, naming the services when there are few.
+func headline(s State, down, degraded []string) string {
 	switch s {
 	case Up:
 		return "All systems operational"
 	case Maintenance:
 		return "Maintenance in progress"
 	case Degraded:
-		return "Some systems are degraded"
+		if len(degraded) == 0 { // an open incident notice
+			return "Some systems are degraded"
+		}
+		return names(degraded, "degraded")
 	case Down:
-		return "Some systems are down"
+		return names(down, "down")
 	}
 	return "Checking…"
+}
+
+func names(n []string, what string) string {
+	switch len(n) {
+	case 1:
+		return n[0] + " is " + what
+	case 2:
+		return n[0] + " and " + n[1] + " are " + what
+	}
+	return fmt.Sprintf("%d services are %s", len(n), what)
+}
+
+// until is "in 40 min", "in 15 h" or "in 3 days"; empty once it started.
+func until(now, t time.Time) string {
+	d := t.Sub(now)
+	switch {
+	case d <= 0:
+		return ""
+	case d < time.Hour:
+		return fmt.Sprintf("in %d min", int(math.Ceil(d.Minutes())))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("in %d h", int(math.Round(d.Hours())))
+	}
+	return fmt.Sprintf("in %d days", int(math.Round(d.Hours()/24)))
 }
 
 // past merges written notices and detected outages of the last 14 days.
@@ -310,7 +401,7 @@ var tmpl = template.Must(template.New("page.html").Funcs(template.FuncMap{
 		if f < 0 {
 			return "no data"
 		}
-		return strconv.FormatFloat(math.Floor(f*100)/100, 'f', -1, 64) + "% uptime"
+		return strconv.FormatFloat(math.Floor(f*100)/100, 'f', -1, 64) + "%"
 	},
 	"avail": func(f float64) string {
 		if f < 0 {
@@ -318,9 +409,8 @@ var tmpl = template.Must(template.New("page.html").Funcs(template.FuncMap{
 		}
 		return strconv.FormatFloat(math.Floor(f*10000)/100, 'f', -1, 64) + "%"
 	},
-	"kindLabel": func(k string) string {
-		return map[string]string{"maintenance": "Maintenance", "incident": "Incident", "info": "Notice", "detected": "Detected"}[k]
-	},
+	"kindLabel": func(k string) string { return kindLabels[k] },
+	"join":      func(s []string) string { return strings.Join(s, "\n") },
 }).ParseFS(files, "page.html"))
 
 // Handler serves the public page. Nothing else is reachable on this listener.
@@ -355,7 +445,7 @@ func (c *Checker) Handler() http.Handler {
 
 func secure(w http.ResponseWriter) {
 	h := w.Header()
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+	h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; font-src 'self'; img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cache-Control", "public, max-age=30")

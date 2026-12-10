@@ -65,7 +65,8 @@ func (c Cluster) Check(ctx context.Context) State {
 	return Up
 }
 
-// Stats is the row of numbers under "Platform".
+// Stats is the row of numbers under "Platform right now". Off unless
+// PLUMB_STATUS_CLUSTER_STATS is set.
 func (c Cluster) Stats(ctx context.Context) []Stat {
 	pct := func(q string, warn, bad float64) Stat {
 		v, err := c.Q.Scalar(ctx, q)
@@ -104,17 +105,6 @@ func (c Cluster) Stats(ctx context.Context) []Stat {
 	mem := pct(cqMemory, 0.85, 0.95)
 	mem.Label = "Memory in use"
 	out = append(out, cpu, mem)
-
-	al := Stat{Label: "Active alerts", Value: "–", State: Unknown}
-	if crit, warn, err := c.alertCounts(ctx); err == nil {
-		switch {
-		case crit > 0:
-			al.Value, al.State = fmt.Sprintf("%d critical, %d warning", crit, warn), Down
-		case warn > 0:
-			al.Value, al.State = fmt.Sprintf("%d warning", warn), Degraded
-		default:
-			al.Value, al.State = "none", Up
-		}
-	}
-	return append(out, al)
+	// Alert counts stay in Discord: they say too much about what is being watched.
+	return out
 }
