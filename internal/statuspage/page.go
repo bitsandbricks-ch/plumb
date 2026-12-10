@@ -34,10 +34,12 @@ type Row struct {
 // Group is a titled list of rows ("Apps", "Platform"). Rows with a
 // problem come first.
 type Group struct {
-	Name    string `json:"name"`
-	Rows    []Row  `json:"rows"`
-	Summary string `json:"-"` // "all 5 operational", "4 of 5 operational"
-	Open    bool   `json:"-"` // folded on the page when false
+	Name    string  `json:"name"`
+	Rows    []Row   `json:"rows"`
+	Summary string  `json:"-"` // "all 5 operational", "4 of 5 operational"
+	Open    bool    `json:"-"` // folded on the page when false
+	Uptime  float64 `json:"-"` // mean 90-day uptime of the rows, -1 = no data
+	Days    []Bar   `json:"-"` // last 30 days, worst state of any row that day
 }
 
 // NoticeView is a notice ready to show.
@@ -79,6 +81,8 @@ type Page struct {
 	Groups    []Group      `json:"groups"`
 	Stats     []Stat       `json:"cluster,omitempty"`
 	Past      []PastDay    `json:"past_incidents"`
+	Attention []Row        `json:"-"` // rows with a problem, pinned above the groups
+	Discord   string       `json:"-"` // optional Discord invite in "Get updates"
 	Updated   string       `json:"-"`
 	UpdatedAt time.Time    `json:"updated_at"`
 }
@@ -176,7 +180,7 @@ func (c *Checker) Snapshot() Page {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
-	p := Page{Title: c.opt.Title, Host: c.opt.Host, HomeURL: c.opt.HomeURL, HomeName: homeName(c.opt.HomeURL), Overall: Unknown, UpdatedAt: now,
+	p := Page{Title: c.opt.Title, Host: c.opt.Host, HomeURL: c.opt.HomeURL, HomeName: homeName(c.opt.HomeURL), Discord: c.opt.DiscordURL, Overall: Unknown, UpdatedAt: now,
 		Updated: now.In(loc).Format("15:04 MST"), Stats: c.latestStats}
 
 	var groups []Group
@@ -224,6 +228,12 @@ func (c *Checker) Snapshot() Page {
 		}
 		// The first group always shows; the others fold away while all is well.
 		g.Open = i == 0 || up < len(g.Rows)
+		g.Uptime, g.Days = groupHistory(g.Rows)
+		for _, r := range g.Rows {
+			if problem(r.State) {
+				p.Attention = append(p.Attention, r)
+			}
+		}
 	}
 	p.Groups = groups
 	if total > 0 {
@@ -256,6 +266,38 @@ func (c *Checker) Snapshot() Page {
 	p.Headline = headline(p.Overall, down, degraded)
 	p.Past = c.past(now)
 	return p
+}
+
+// problem rows are pinned under "Needs attention" instead of their group.
+func problem(s State) bool { return s == Down || s == Degraded || s == Maintenance }
+
+// groupHistory is a group's mean uptime and, for its sparkline, the worst
+// state of any row on each of the last 30 days.
+func groupHistory(rows []Row) (float64, []Bar) {
+	sum, n := 0.0, 0
+	var days []Bar
+	for _, r := range rows {
+		if r.Uptime90 >= 0 {
+			sum += r.Uptime90
+			n++
+		}
+		from := len(r.Bars) - 30
+		if from < 0 {
+			from = 0
+		}
+		for i, b := range r.Bars[from:] {
+			if i >= len(days) {
+				days = append(days, Bar{Date: b.Date, State: Unknown})
+			}
+			if rank(b.State) > rank(days[i].State) {
+				days[i].State = b.State
+			}
+		}
+	}
+	if n == 0 {
+		return -1, days
+	}
+	return sum / float64(n), days
 }
 
 // headline says what is wrong, naming the services when there are few.
@@ -410,6 +452,7 @@ var tmpl = template.Must(template.New("page.html").Funcs(template.FuncMap{
 		return strconv.FormatFloat(math.Floor(f*10000)/100, 'f', -1, 64) + "%"
 	},
 	"kindLabel": func(k string) string { return kindLabels[k] },
+	"problem":   problem,
 	"join":      func(s []string) string { return strings.Join(s, "\n") },
 }).ParseFS(files, "page.html"))
 
@@ -421,6 +464,13 @@ func (c *Checker) Handler() http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		if err := tmpl.Execute(w, c.Snapshot()); err != nil {
 			c.opt.Log.Error("rendering status page", "err", err)
+		}
+	})
+	mux.HandleFunc("GET /feed.xml", func(w http.ResponseWriter, r *http.Request) {
+		secure(w)
+		w.Header().Set("Content-Type", "application/atom+xml; charset=utf-8")
+		if err := c.writeFeed(w); err != nil {
+			c.opt.Log.Error("rendering feed", "err", err)
 		}
 	})
 	mux.HandleFunc("GET /api/status.json", func(w http.ResponseWriter, r *http.Request) {

@@ -34,8 +34,8 @@ go test -race ./...
 - **Every write is audited.** Log it as JSON with `"audit", true`, the Discord user name and
   user ID, and what changed.
 - **Three listeners, kept apart.** `:8080` (webhook, `/healthz`, `/readyz`, `/metrics`) stays
-  cluster-internal. `:8081` is the public status page and serves only the page, its assets and
-  `/api/status.json`. Nothing on it names pods, nodes, alerts or error text. `:8082` is the admin
+  cluster-internal. `:8081` is the public status page and serves only the page, its assets,
+  `/api/status.json` and `/feed.xml` (notices only). Nothing on it names pods, nodes, alerts or error text. `:8082` is the admin
   panel, mesh-only behind OIDC sign-in ([0001](docs/decisions/0001-admin-panel.md)); nothing
   from it moves to `:8081`.
 - **No state of its own.** Discord holds the notices; VictoriaMetrics holds the history. Don't

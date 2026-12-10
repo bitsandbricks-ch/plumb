@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -44,10 +45,12 @@ type Config struct {
 	StatusAddr         string
 	StatusTitle        string
 	StatusServices     []Service
+	StatusPlatform     []Workload // extra "Platform" rows: workload readiness from kube-state-metrics
 	StatusInterval     time.Duration
 	StatusSlow         time.Duration
 	StatusHost         string // shown in the page's title bar
 	StatusHomeURL      string // optional footer link
+	StatusDiscordURL   string // optional Discord invite on the status page
 	StatusClusterStats bool   // public node, pod, CPU and memory percentages
 	NoticesFile        string // git-managed notices (ConfigMap), optional
 	Discovery          bool   // list opted-in IngressRoutes
@@ -76,21 +79,22 @@ func (a Admin) Enabled() bool { return a.Issuer != "" }
 // FromEnv loads the config. Secrets may be given directly or as *_FILE paths.
 func FromEnv() (Config, error) {
 	c := Config{
-		GuildID:         os.Getenv("PLUMB_GUILD_ID"),
-		AlertChannelID:  os.Getenv("PLUMB_ALERT_CHANNEL_ID"),
-		PlatformRoleID:  os.Getenv("PLUMB_PLATFORM_ROLE_ID"),
-		AlertmanagerURL: env("PLUMB_ALERTMANAGER_URL", "http://alertmanager.operations.svc.cluster.local:9093"),
-		MetricsURL:      env("PLUMB_METRICS_URL", "http://victoriametrics.platform.svc.cluster.local:8428"),
-		GrafanaURL:      os.Getenv("PLUMB_GRAFANA_URL"),
-		AlertsURL:       os.Getenv("PLUMB_ALERTS_URL"),
-		ListenAddr:      env("PLUMB_LISTEN_ADDR", ":8080"),
-		StatusAddr:      env("PLUMB_STATUS_ADDR", ":8081"),
-		StatusTitle:     env("PLUMB_STATUS_TITLE", "BitsAndBricks status"),
-		StatusHost:      os.Getenv("PLUMB_STATUS_HOST"),
-		StatusHomeURL:   os.Getenv("PLUMB_STATUS_HOME_URL"),
-		NoticesFile:     os.Getenv("PLUMB_NOTICES_FILE"),
-		NoticeChannel:   os.Getenv("PLUMB_NOTICE_CHANNEL_ID"),
-		TimeZone:        env("PLUMB_TIMEZONE", "Europe/Zurich"),
+		GuildID:          os.Getenv("PLUMB_GUILD_ID"),
+		AlertChannelID:   os.Getenv("PLUMB_ALERT_CHANNEL_ID"),
+		PlatformRoleID:   os.Getenv("PLUMB_PLATFORM_ROLE_ID"),
+		AlertmanagerURL:  env("PLUMB_ALERTMANAGER_URL", "http://alertmanager.operations.svc.cluster.local:9093"),
+		MetricsURL:       env("PLUMB_METRICS_URL", "http://victoriametrics.platform.svc.cluster.local:8428"),
+		GrafanaURL:       os.Getenv("PLUMB_GRAFANA_URL"),
+		AlertsURL:        os.Getenv("PLUMB_ALERTS_URL"),
+		ListenAddr:       env("PLUMB_LISTEN_ADDR", ":8080"),
+		StatusAddr:       env("PLUMB_STATUS_ADDR", ":8081"),
+		StatusTitle:      env("PLUMB_STATUS_TITLE", "BitsAndBricks status"),
+		StatusHost:       os.Getenv("PLUMB_STATUS_HOST"),
+		StatusHomeURL:    os.Getenv("PLUMB_STATUS_HOME_URL"),
+		StatusDiscordURL: os.Getenv("PLUMB_STATUS_DISCORD_URL"),
+		NoticesFile:      os.Getenv("PLUMB_NOTICES_FILE"),
+		NoticeChannel:    os.Getenv("PLUMB_NOTICE_CHANNEL_ID"),
+		TimeZone:         env("PLUMB_TIMEZONE", "Europe/Zurich"),
 	}
 	var err error
 	if c.DiscordToken, err = secret("PLUMB_DISCORD_TOKEN"); err != nil {
@@ -128,6 +132,9 @@ func FromEnv() (Config, error) {
 	if u := c.StatusHomeURL; u != "" && !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
 		return c, fmt.Errorf("PLUMB_STATUS_HOME_URL: want an http(s) URL, got %q", u)
 	}
+	if u := c.StatusDiscordURL; u != "" && !strings.HasPrefix(u, "https://") {
+		return c, fmt.Errorf("PLUMB_STATUS_DISCORD_URL: want an https URL, got %q", u)
+	}
 	if u := c.AlertsURL; u != "" && !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://") {
 		return c, fmt.Errorf("PLUMB_ALERTS_URL: want an http(s) URL, got %q", u)
 	}
@@ -135,6 +142,9 @@ func FromEnv() (Config, error) {
 		return c, err
 	}
 	if c.Admin, err = adminFromEnv(); err != nil {
+		return c, err
+	}
+	if c.StatusPlatform, err = ParsePlatform(os.Getenv("PLUMB_STATUS_PLATFORM")); err != nil {
 		return c, err
 	}
 
@@ -230,6 +240,44 @@ func splitList(s string) []string {
 		}
 	}
 	return out
+}
+
+// Workload is one "Platform" row: the pods of the deployments, statefulsets
+// and daemonsets in Namespace whose name fully matches Pattern.
+type Workload struct {
+	Name      string
+	Namespace string
+	Pattern   string
+}
+
+var (
+	nsName      = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`)
+	workloadPat = regexp.MustCompile(`^[a-zA-Z0-9._*+?|()\[\]-]+$`)
+)
+
+// ParsePlatform parses "Grafana=operations/grafana.*,Flux=flux-system/.*".
+// Pattern is a regular expression on the workload name; only plain name
+// characters and regex operators are allowed, so it can't break out of the
+// PromQL string it goes into.
+func ParsePlatform(s string) ([]Workload, error) {
+	var out []Workload
+	for _, part := range strings.Split(s, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		name, sel, ok := strings.Cut(part, "=")
+		ns, pat, ok2 := strings.Cut(strings.TrimSpace(sel), "/")
+		name = strings.TrimSpace(name)
+		if !ok || !ok2 || name == "" || !nsName.MatchString(ns) || !workloadPat.MatchString(pat) {
+			return nil, fmt.Errorf("PLUMB_STATUS_PLATFORM: bad entry %q, want Name=namespace/name-regex", part)
+		}
+		if _, err := regexp.Compile(pat); err != nil {
+			return nil, fmt.Errorf("PLUMB_STATUS_PLATFORM: %q: %w", part, err)
+		}
+		out = append(out, Workload{Name: name, Namespace: ns, Pattern: pat})
+	}
+	return out, nil
 }
 
 func env(k, def string) string {

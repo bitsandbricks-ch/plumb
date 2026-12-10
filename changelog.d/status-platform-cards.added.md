@@ -1,0 +1,1 @@
+The status page is wider, with services as cards side by side. "Platform" gains a "Kubernetes control plane" row and any workloads listed in `PLUMB_STATUS_PLATFORM` (for example Grafana, metrics, logs, alerting, Flux).

@@ -84,3 +84,15 @@ func TestAdminSettings(t *testing.T) {
 		t.Fatalf("got %+v %v", c.Admin, err)
 	}
 }
+
+func TestParsePlatform(t *testing.T) {
+	got, err := ParsePlatform(" Grafana=operations/grafana.* , Alerting=operations/(vmalert|alertmanager).*,")
+	if err != nil || len(got) != 2 || got[1] != (Workload{Name: "Alerting", Namespace: "operations", Pattern: "(vmalert|alertmanager).*"}) {
+		t.Fatalf("%+v %v", got, err)
+	}
+	for _, bad := range []string{"Grafana", "Grafana=grafana", "X=Ops/a", "X=ops/a\"b", "X=ops/a}", "X=ops/(a", "=ops/a"} {
+		if _, err := ParsePlatform(bad); err == nil {
+			t.Errorf("%q: want an error", bad)
+		}
+	}
+}

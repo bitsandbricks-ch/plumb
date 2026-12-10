@@ -372,3 +372,78 @@ func TestDayNotesAndNoStats(t *testing.T) {
 		t.Fatal("page shows cluster numbers")
 	}
 }
+
+func TestPlatformChecks(t *testing.T) {
+	q := fakeScalar{cqControlTotal: 3, cqControlReady: 2}
+	c := Cluster{Q: q}
+	if s := c.ControlPlane(context.Background()); s != Degraded {
+		t.Fatalf("control plane %s", s)
+	}
+	q[cqControlReady] = 3
+	if s := c.ControlPlane(context.Background()); s != Up {
+		t.Fatalf("control plane %s", s)
+	}
+	check := c.Workload("operations", "(vmalert|alertmanager).*")
+	if s := check(context.Background()); s != Unknown {
+		t.Fatalf("nothing matched should be unknown, got %s", s)
+	}
+	// Find the two queries the check builds and answer them.
+	var want, ready string
+	rec := recordingScalar{seen: &[]string{}}
+	Cluster{Q: rec}.Workload("operations", "(vmalert|alertmanager).*")(context.Background())
+	want, ready = (*rec.seen)[0], (*rec.seen)[1]
+	for _, w := range []string{`namespace="operations"`, `deployment=~"(vmalert|alertmanager).*"`, `statefulset=~`, `daemonset=~`, "or vector(0)"} {
+		if !strings.Contains(want, w) || !strings.Contains(ready, w) {
+			t.Fatalf("queries lack %q:\n%s\n%s", w, want, ready)
+		}
+	}
+	for r, st := range map[float64]State{2: Up, 1: Degraded, 0: Down} {
+		got := Cluster{Q: fakeScalar{want: 2, ready: r}}.Workload("operations", "(vmalert|alertmanager).*")(context.Background())
+		if got != st {
+			t.Errorf("%v of 2 ready: got %s want %s", r, got, st)
+		}
+	}
+}
+
+type recordingScalar struct{ seen *[]string }
+
+func (r recordingScalar) Scalar(_ context.Context, q string) (float64, error) {
+	*r.seen = append(*r.seen, q)
+	return 0, nil
+}
+
+func TestAttentionSparksAndFeed(t *testing.T) {
+	now := time.Date(2026, 12, 10, 12, 0, 0, 0, zurich)
+	c := NewChecker([]Target{{Name: "Hubra", Group: "Apps"}, {Name: "Seatbit", Group: "Apps"}},
+		Options{Title: "T", Host: "status.example.com", DiscordURL: "https://discord.example.com/invite", Location: zurich, Log: quiet()})
+	c.now = func() time.Time { return now }
+	c.record("Hubra", Degraded, 0)
+	c.record("Seatbit", Up, 0)
+	c.notices = []Notice{
+		{Title: "Slow <pages>", Kind: "incident", Services: []string{"Hubra"}, Start: now.Add(-time.Hour), Body: "Working on it."},
+		{Title: "Old", Kind: "maintenance", Start: now.AddDate(0, 0, -30), End: now.AddDate(0, 0, -30).Add(time.Hour)},
+		{Title: "Hello", Kind: "info", Start: now.Add(-time.Hour)},
+	}
+	p := c.Snapshot()
+	if len(p.Attention) != 1 || p.Attention[0].Name != "Hubra" {
+		t.Fatalf("attention %+v", p.Attention)
+	}
+	if g := p.Groups[0]; len(g.Days) != 30 || g.Days[29].State != Degraded {
+		t.Fatalf("sparkline %d days, today %v", len(g.Days), g.Days[len(g.Days)-1])
+	}
+
+	rec := httptest.NewRecorder()
+	c.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	body := rec.Body.String()
+	if strings.Count(body, `<p class="name">Hubra</p>`) != 1 || !strings.Contains(body, "Needs attention") || !strings.Contains(body, "https://discord.example.com/invite") {
+		t.Fatal("Hubra should show once, pinned under Needs attention, with the Discord link")
+	}
+
+	rec = httptest.NewRecorder()
+	c.Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/feed.xml", nil))
+	feed := rec.Body.String()
+	if !strings.HasPrefix(rec.Header().Get("Content-Type"), "application/atom+xml") || !strings.Contains(feed, "Incident: Slow &lt;pages&gt;") ||
+		strings.Contains(feed, "Old") || strings.Contains(feed, "Hello") || !strings.Contains(feed, `href="https://status.example.com/"`) {
+		t.Fatalf("feed:\n%s", feed)
+	}
+}

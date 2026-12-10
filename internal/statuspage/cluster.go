@@ -105,3 +105,61 @@ func (c Cluster) Stats(ctx context.Context) []Stat {
 		usage("Memory in use", cqMemory, 0.85, 0.95),
 	}
 }
+
+const (
+	cqControlReady = `sum(kube_node_status_condition{condition="Ready",status="true"} * on(node) group_left() kube_node_role{role="control-plane"})`
+	cqControlTotal = `count(kube_node_role{role="control-plane"})`
+)
+
+// ControlPlane is the "Kubernetes control plane" row: the share of
+// control-plane nodes that are ready. Down when none is.
+func (c Cluster) ControlPlane(ctx context.Context) State {
+	total, err1 := c.Q.Scalar(ctx, cqControlTotal)
+	ready, err2 := c.Q.Scalar(ctx, cqControlReady)
+	if err1 != nil || err2 != nil || total == 0 {
+		return Unknown
+	}
+	return readiness(ready, total)
+}
+
+// Workload checks the pods of one platform component through
+// kube-state-metrics: deployments, statefulsets and daemonsets in a
+// namespace whose name fully matches a pattern (validated in config).
+func (c Cluster) Workload(namespace, pattern string) func(ctx context.Context) State {
+	sel := func(kind string) string { return fmt.Sprintf(`{namespace=%q,%s=~%q}`, namespace, kind, pattern) }
+	sum := func(parts ...string) string {
+		var q string
+		for i, p := range parts {
+			if i > 0 {
+				q += " + "
+			}
+			q += "(sum(" + p + ") or vector(0))"
+		}
+		return q
+	}
+	ready := sum("kube_deployment_status_replicas_available"+sel("deployment"),
+		"kube_statefulset_status_replicas_ready"+sel("statefulset"),
+		"kube_daemonset_status_number_ready"+sel("daemonset"))
+	want := sum("kube_deployment_spec_replicas"+sel("deployment"),
+		"kube_statefulset_replicas"+sel("statefulset"),
+		"kube_daemonset_status_desired_number_scheduled"+sel("daemonset"))
+	return func(ctx context.Context) State {
+		w, err1 := c.Q.Scalar(ctx, want)
+		r, err2 := c.Q.Scalar(ctx, ready)
+		if err1 != nil || err2 != nil || w == 0 {
+			return Unknown // nothing matched: a typo in the setting, or scaled to zero
+		}
+		return readiness(r, w)
+	}
+}
+
+// readiness: all ready is up, some is degraded, none is down.
+func readiness(ready, want float64) State {
+	switch {
+	case ready >= want:
+		return Up
+	case ready > 0:
+		return Degraded
+	}
+	return Down
+}
