@@ -265,18 +265,25 @@ type fakeAlerts []alertmanager.ActiveAlert
 func (f fakeAlerts) ActiveAlerts(context.Context) ([]alertmanager.ActiveAlert, error) { return f, nil }
 
 func TestCluster(t *testing.T) {
-	q := fakeScalar{cqNodesTotal: 5, cqNodesReady: 5, cqPods: 120, cqCPU: 0.23, cqMemory: 0.9}
+	q := fakeScalar{cqNodesTotal: 5, cqNodesReady: 5, cqPods: 119, cqPodsAll: 120, cqCPU: 0.23, cqMemory: 0.9}
 	c := Cluster{Q: q, AM: fakeAlerts{{Labels: map[string]string{"alertname": "Watchdog", "severity": "none"}}}}
 	if s := c.Check(context.Background()); s != Up {
 		t.Fatalf("check %s", s)
 	}
+	q[cqNodesReady] = 4
 	st := c.Stats(context.Background())
 	got := map[string]Stat{}
 	for _, s := range st {
 		got[s.Label] = s
 	}
-	if got["Nodes ready"].Value != "5 / 5" || got["CPU in use"].Value != "23%" || got["Memory in use"].State != Degraded {
+	if got["Nodes ready"].Value != "80%" || got["Nodes ready"].State != Degraded || got["Pods running"].Value != "99%" || got["Pods running"].State != Up ||
+		got["CPU in use"].Value != "23%" || got["Memory in use"].State != Degraded {
 		t.Fatalf("%+v", st)
+	}
+	for _, s := range st {
+		if !strings.HasSuffix(s.Value, "%") {
+			t.Fatalf("%s shows a count, not a percentage: %q", s.Label, s.Value)
+		}
 	}
 	if _, ok := got["Active alerts"]; ok {
 		t.Fatalf("%+v", st)

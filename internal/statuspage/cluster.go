@@ -3,6 +3,7 @@ package statuspage
 import (
 	"context"
 	"fmt"
+	"math"
 
 	"github.com/bitsandbricks-ch/plumb/internal/alertmanager"
 )
@@ -27,6 +28,7 @@ const (
 	cqNodesTotal = `count(kube_node_info)`
 	cqNodesReady = `sum(kube_node_status_condition{condition="Ready",status="true"})`
 	cqPods       = `sum(kube_pod_status_phase{phase="Running"})`
+	cqPodsAll    = `sum(kube_pod_status_phase{phase=~"Running|Pending|Failed|Unknown"})` // finished jobs don't count
 	cqCPU        = `1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m]))`
 	cqMemory     = `1 - sum(node_memory_MemAvailable_bytes) / sum(node_memory_MemTotal_bytes)`
 )
@@ -65,13 +67,27 @@ func (c Cluster) Check(ctx context.Context) State {
 	return Up
 }
 
-// Stats is the row of numbers under "Platform right now". Off unless
-// PLUMB_STATUS_CLUSTER_STATS is set.
+// Stats is the row under "Platform right now": percentages only, so the
+// page doesn't tell outsiders how many nodes or pods there are.
 func (c Cluster) Stats(ctx context.Context) []Stat {
-	pct := func(q string, warn, bad float64) Stat {
+	// ratio is num/den as a percentage; lower than ok is degraded.
+	ratio := func(label, num, den string, ok float64) Stat {
+		n, err1 := c.Q.Scalar(ctx, num)
+		d, err2 := c.Q.Scalar(ctx, den)
+		if err1 != nil || err2 != nil || d == 0 {
+			return Stat{Label: label, Value: "–", State: Unknown}
+		}
+		v, st := n/d, Up
+		if v < ok {
+			st = Degraded
+		}
+		return Stat{Label: label, Value: fmt.Sprintf("%.0f%%", math.Floor(v*100)), State: st}
+	}
+	// usage is a 0..1 query; warn and bad are where it turns amber and red.
+	usage := func(label, q string, warn, bad float64) Stat {
 		v, err := c.Q.Scalar(ctx, q)
 		if err != nil {
-			return Stat{Value: "–", State: Unknown}
+			return Stat{Label: label, Value: "–", State: Unknown}
 		}
 		st := Up
 		if v >= bad {
@@ -79,32 +95,13 @@ func (c Cluster) Stats(ctx context.Context) []Stat {
 		} else if v >= warn {
 			st = Degraded
 		}
-		return Stat{Value: fmt.Sprintf("%.0f%%", v*100), State: st}
+		return Stat{Label: label, Value: fmt.Sprintf("%.0f%%", v*100), State: st}
 	}
-	var out []Stat
-
-	nodes := Stat{Label: "Nodes ready", Value: "–", State: Unknown}
-	total, err1 := c.Q.Scalar(ctx, cqNodesTotal)
-	ready, err2 := c.Q.Scalar(ctx, cqNodesReady)
-	if err1 == nil && err2 == nil && total > 0 {
-		nodes.Value, nodes.State = fmt.Sprintf("%.0f / %.0f", ready, total), Up
-		if ready < total {
-			nodes.State = Degraded
-		}
-	}
-	out = append(out, nodes)
-
-	pods := Stat{Label: "Pods running", Value: "–", State: Unknown}
-	if v, err := c.Q.Scalar(ctx, cqPods); err == nil {
-		pods.Value, pods.State = fmt.Sprintf("%.0f", v), Up
-	}
-	out = append(out, pods)
-
-	cpu := pct(cqCPU, 0.8, 0.95)
-	cpu.Label = "CPU in use"
-	mem := pct(cqMemory, 0.85, 0.95)
-	mem.Label = "Memory in use"
-	out = append(out, cpu, mem)
 	// Alert counts stay in Discord: they say too much about what is being watched.
-	return out
+	return []Stat{
+		ratio("Nodes ready", cqNodesReady, cqNodesTotal, 1),
+		ratio("Pods running", cqPods, cqPodsAll, 0.95),
+		usage("CPU in use", cqCPU, 0.8, 0.95),
+		usage("Memory in use", cqMemory, 0.85, 0.95),
+	}
 }
